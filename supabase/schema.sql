@@ -129,3 +129,38 @@ where p.deposit_amount is not null
   and not exists (select 1 from fbpg_payments x where x.proposal_id = p.id);
 -- The old deposit_amount/deposit_date/balance_due columns are left in place
 -- (unused from here on) rather than dropped, so nothing is lost.
+
+-- Phase 7: job costs (COGS). One row per expense on a job -- materials,
+-- subs, labor, permits -- entered by the owner from Past Proposals or by
+-- staff from the PIN-protected /costs.html page. Profit is never stored:
+-- it's total_amount minus the sum of that proposal's costs. Never shown on
+-- the client's PDF/Word. receipt_path points into the private "receipts"
+-- Storage bucket (photos are shrunk in the browser before upload).
+create table if not exists fbpg_costs (
+  id uuid primary key default gen_random_uuid(),
+  proposal_id uuid not null references fbpg_proposals(id) on delete cascade,
+  amount numeric not null check (amount > 0),
+  spent_on date not null,
+  vendor text,
+  category text,
+  note text,
+  receipt_path text,
+  added_by text,
+  created_at timestamptz not null default now()
+);
+create index if not exists fbpg_costs_proposal_id_idx on fbpg_costs(proposal_id);
+alter table fbpg_costs enable row level security;
+
+-- Names staff pick from on /costs.html (managed from Past Proposals).
+create table if not exists fbpg_staff (
+  id uuid primary key default gen_random_uuid(),
+  name text not null unique,
+  created_at timestamptz not null default now()
+);
+alter table fbpg_staff enable row level security;
+
+insert into storage.buckets (id, name, public)
+values ('receipts', 'receipts', false)
+on conflict (id) do nothing;
+
+notify pgrst, 'reload schema';

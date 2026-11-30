@@ -1,4 +1,5 @@
 const { getSupabaseClient } = require('../lib/supabase');
+const { requireRole } = require('../lib/auth');
 
 const LINK_TTL_SECONDS = 300; // 5 minutes -- generated just-in-time per click, no need for a long expiry
 
@@ -10,6 +11,7 @@ module.exports = async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
   if (req.method === 'OPTIONS') return res.status(200).end();
+  if (!requireRole(req, res, 'owner')) return;
   if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
 
   const { id, type } = req.query || {};

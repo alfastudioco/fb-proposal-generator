@@ -1,4 +1,5 @@
 const { getSupabaseClient } = require('../lib/supabase');
+const { requireRole } = require('../lib/auth');
 
 // Minimal fbpg_clients search/create/update -- wires up the table that
 // previously existed with no UI on top of it (see README's Phase 1 scope).
@@ -15,6 +16,7 @@ module.exports = async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
   if (req.method === 'OPTIONS') return res.status(200).end();
+  if (!requireRole(req, res, 'owner')) return;
 
   const resource = req.query && req.query.resource;
   if (resource === 'note-snippets') return handleNoteSnippets(req, res);

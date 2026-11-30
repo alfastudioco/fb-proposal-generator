@@ -3,7 +3,7 @@
 
   const statusEl = document.getElementById('historyStatus');
   const bodyEl = document.getElementById('historyBody');
-  const HISTORY_COLUMN_COUNT = 8;
+  const HISTORY_COLUMN_COUNT = 9;
 
   let statusOptions = [];
 
@@ -490,6 +490,495 @@
     amountInput.focus();
   }
 
+  // ---- Job costs (fbpg_costs) -- what each job actually cost, entered here
+  // or by staff on /costs.html. Profit = proposal total − costs. Private:
+  // never printed on the client's PDF/Word, so changes don't remake files.
+
+  const COST_CATEGORIES = ['Materials', 'Subcontractor', 'Labor', 'Permits', 'Other'];
+
+  function costTotals(proposal) {
+    const costs = proposal.costs || [];
+    const spent = Math.round(costs.reduce((sum, c) => sum + (Number(c.amount) || 0), 0) * 100) / 100;
+    const total = Number(proposal.total_amount) || 0;
+    const profit = Math.round((total - spent) * 100) / 100;
+    const margin = total > 0 ? Math.round((profit / total) * 100) : null;
+    return { costs, spent, total, profit, margin };
+  }
+
+  async function costRequest(method, query, payload) {
+    const res = await fetch(`/api/proposals?resource=costs${query}`, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: payload ? JSON.stringify(payload) : undefined,
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.details || body.error || 'Cost request failed');
+    return body.costs;
+  }
+
+  // "$62,400 costs" / "$89,475 profit · 59%" + the button that opens the panel.
+  function fillCostsCell(td, proposal, tr) {
+    td.innerHTML = '';
+    const { costs, spent, profit, margin } = costTotals(proposal);
+    const summary = document.createElement('div');
+    summary.className = 'payments-cell-summary';
+    if (!costs.length) {
+      const none = document.createElement('span');
+      none.className = 'payments-none';
+      none.textContent = 'No costs';
+      summary.appendChild(none);
+    } else {
+      const spentEl = document.createElement('span');
+      spentEl.className = 'costs-cell-spent';
+      spentEl.textContent = `${formatCurrency(spent)} costs`;
+      const profitEl = document.createElement('span');
+      profitEl.className = 'costs-cell-profit' + (profit < 0 ? ' is-loss' : '');
+      profitEl.textContent = `${formatCurrency(Math.abs(profit))} ${profit < 0 ? 'loss' : 'profit'}${margin === null ? '' : ` · ${margin}%`}`;
+      summary.append(spentEl, profitEl);
+    }
+    td.appendChild(summary);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn-file';
+    btn.textContent = costs.length ? 'Costs' : '+ Cost';
+    btn.addEventListener('click', () => toggleCostsPanel(proposal, tr));
+    td.appendChild(btn);
+  }
+
+  function buildCostsCell(proposal, tr) {
+    const td = document.createElement('td');
+    td.className = 'history-costs';
+    td.dataset.label = 'Costs';
+    fillCostsCell(td, proposal, tr);
+    return td;
+  }
+
+  function toggleCostsPanel(proposal, tr) {
+    const existing = tr.nextElementSibling;
+    if (existing && existing.classList.contains('costs-row')) {
+      existing.remove();
+      return;
+    }
+    closeOpenDepositEditors();
+
+    const panelRow = document.createElement('tr');
+    panelRow.className = 'deposit-edit-row costs-row';
+    const td = document.createElement('td');
+    td.colSpan = HISTORY_COLUMN_COUNT;
+    const panel = document.createElement('div');
+    panel.className = 'payments-panel costs-panel';
+    td.appendChild(panel);
+    panelRow.appendChild(td);
+    tr.after(panelRow);
+
+    let editingId = null;
+    let receipt = null; // fbpgReceipts.prepare() result for the form
+    let keepReceipt = true; // editing: keep the cost's existing receipt
+    let loaded = false;
+    let loadError = '';
+
+    // ---- Add / edit form
+    const form = document.createElement('form');
+    form.className = 'payment-form cost-form';
+    form.noValidate = true;
+
+    const amountInput = document.createElement('input');
+    amountInput.type = 'number';
+    amountInput.inputMode = 'decimal';
+    amountInput.min = '0';
+    amountInput.step = '0.01';
+    amountInput.placeholder = '$ Amount';
+    amountInput.className = 'payment-amount';
+
+    const dateInput = document.createElement('input');
+    dateInput.type = 'date';
+    dateInput.className = 'payment-date';
+
+    const vendorInput = document.createElement('input');
+    vendorInput.type = 'text';
+    vendorInput.placeholder = 'Vendor / paid to';
+    vendorInput.className = 'cost-vendor';
+
+    const catWrap = document.createElement('div');
+    catWrap.className = 'payment-methods';
+    let category = 'Materials';
+    const catBtns = COST_CATEGORIES.map((c) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'payment-method';
+      b.textContent = c;
+      b.addEventListener('click', () => setCategory(c));
+      catWrap.appendChild(b);
+      return b;
+    });
+    function setCategory(c) {
+      category = COST_CATEGORIES.includes(c) ? c : 'Other';
+      catBtns.forEach((b) => b.classList.toggle('is-active', b.textContent === category));
+    }
+
+    const noteInput = document.createElement('input');
+    noteInput.type = 'text';
+    noteInput.placeholder = 'Note (optional)';
+    noteInput.className = 'payment-note';
+
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.accept = 'image/*,application/pdf';
+    fileInput.hidden = true;
+    const fileBtn = document.createElement('button');
+    fileBtn.type = 'button';
+    fileBtn.className = 'btn-file';
+    // Tap opens the camera/file picker; tapping "Receipt ready ✕" drops it.
+    fileBtn.addEventListener('click', () => {
+      if (!receipt) { fileInput.click(); return; }
+      window.fbpgReceipts.release(receipt);
+      receipt = null;
+      paintFileBtn();
+    });
+    fileInput.addEventListener('change', async () => {
+      const file = fileInput.files[0];
+      fileInput.value = '';
+      if (!file) return;
+      fileBtn.textContent = 'Reading…';
+      try {
+        const prepared = await window.fbpgReceipts.prepare(file);
+        window.fbpgReceipts.release(receipt);
+        receipt = prepared;
+        formStatus.textContent = '';
+      } catch (err) {
+        formStatus.textContent = err.message;
+      }
+      paintFileBtn();
+    });
+    function paintFileBtn() {
+      if (receipt) fileBtn.textContent = '📎 Receipt ready ✕';
+      else if (editingId && keepReceipt && currentEditing() && currentEditing().receipt_path) fileBtn.textContent = '📎 Replace receipt';
+      else fileBtn.textContent = '📎 Add receipt';
+    }
+
+    const submitBtn = document.createElement('button');
+    submitBtn.type = 'submit';
+    submitBtn.className = 'btn-record-payment';
+
+    const cancelEditBtn = document.createElement('button');
+    cancelEditBtn.type = 'button';
+    cancelEditBtn.className = 'btn-file';
+    cancelEditBtn.textContent = 'Cancel edit';
+    cancelEditBtn.addEventListener('click', () => { resetForm(); renderPanel(); });
+
+    const formStatus = document.createElement('div');
+    formStatus.className = 'deposit-edit-status payment-form-status';
+
+    form.append(amountInput, dateInput, vendorInput, catWrap, noteInput, fileBtn, fileInput, submitBtn, cancelEditBtn, formStatus);
+
+    function currentEditing() {
+      return (proposal.costs || []).find((c) => c.id === editingId) || null;
+    }
+
+    function resetForm() {
+      editingId = null;
+      window.fbpgReceipts.release(receipt);
+      receipt = null;
+      keepReceipt = true;
+      amountInput.value = '';
+      dateInput.value = todayIso();
+      vendorInput.value = '';
+      noteInput.value = '';
+      setCategory('Materials');
+      submitBtn.textContent = '+ Add cost';
+      cancelEditBtn.classList.add('is-hidden');
+      form.classList.remove('is-editing');
+      formStatus.textContent = '';
+      paintFileBtn();
+    }
+
+    function startEdit(cost) {
+      resetForm();
+      editingId = cost.id;
+      amountInput.value = cost.amount;
+      dateInput.value = cost.spent_on;
+      vendorInput.value = cost.vendor || '';
+      noteInput.value = cost.note || '';
+      setCategory(cost.category || 'Other');
+      submitBtn.textContent = 'Save changes';
+      cancelEditBtn.classList.remove('is-hidden');
+      form.classList.add('is-editing');
+      formStatus.textContent = `Editing the ${formatCurrency(cost.amount)} cost from ${formatPaidOn(cost.spent_on)}`;
+      paintFileBtn();
+      renderPanel();
+      amountInput.focus();
+    }
+
+    function setBusy(busy) {
+      panel.querySelectorAll('button, input').forEach((x) => { x.disabled = busy; });
+    }
+
+    async function apply(action, busyText) {
+      setBusy(true);
+      formStatus.textContent = busyText;
+      try {
+        proposal.costs = await action();
+        fillCostsCell(tr.querySelector('.history-costs'), proposal, tr);
+        refreshTabs();
+        setBusy(false);
+        resetForm();
+        renderPanel();
+      } catch (err) {
+        setBusy(false);
+        formStatus.textContent = `Failed: ${err.message}`;
+      }
+    }
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const amount = Number(amountInput.value);
+      if (!Number.isFinite(amount) || amount <= 0) {
+        formStatus.textContent = 'Enter the amount.';
+        amountInput.focus();
+        return;
+      }
+      if (!dateInput.value) {
+        formStatus.textContent = 'Pick the date.';
+        dateInput.focus();
+        return;
+      }
+      const payload = {
+        amount,
+        spentOn: dateInput.value,
+        vendor: vendorInput.value.trim(),
+        category,
+        note: noteInput.value.trim(),
+      };
+      const picked = receipt;
+      const id = editingId;
+      apply(async () => {
+        if (picked) {
+          formStatus.textContent = 'Uploading receipt…';
+          payload.receiptPath = await window.fbpgReceipts.upload(picked);
+        }
+        if (id) return costRequest('PATCH', `&id=${encodeURIComponent(id)}`, payload);
+        return costRequest('POST', '', { ...payload, proposalId: proposal.id });
+      }, id ? 'Saving…' : 'Adding…');
+    });
+
+    function totalsBox(label, value, cls) {
+      const box = document.createElement('div');
+      box.className = 'payments-total' + (cls || '');
+      const l = document.createElement('div');
+      l.className = 'payments-total-label';
+      l.textContent = label;
+      const v = document.createElement('div');
+      v.className = 'payments-total-value';
+      v.textContent = value;
+      box.append(l, v);
+      return box;
+    }
+
+    function renderPanel() {
+      const { costs, spent, total, profit, margin } = costTotals(proposal);
+      panel.innerHTML = '';
+
+      const sums = document.createElement('div');
+      sums.className = 'payments-totals';
+      sums.append(
+        totalsBox('Contract', formatCurrency(total)),
+        totalsBox('Costs', formatCurrency(spent)),
+        totalsBox(profit < 0 ? 'Loss' : 'Profit', formatCurrency(Math.abs(profit)), profit < 0 ? ' is-due' : ' is-clear'),
+        totalsBox('Margin', margin === null ? '—' : `${margin}%`),
+      );
+      panel.appendChild(sums);
+
+      if (loadError) {
+        const err = document.createElement('div');
+        err.className = 'deposit-edit-status';
+        err.textContent = `Could not load receipts: ${loadError}`;
+        panel.appendChild(err);
+      }
+
+      if (costs.length) {
+        const byCat = new Map();
+        for (const c of costs) byCat.set(c.category || 'Other', (byCat.get(c.category || 'Other') || 0) + Number(c.amount || 0));
+        const split = document.createElement('div');
+        split.className = 'costs-split';
+        split.textContent = [...byCat.entries()].sort((a, b) => b[1] - a[1])
+          .map(([c, v]) => `${c} ${formatCurrency(Math.round(v * 100) / 100)}`).join(' · ');
+        panel.appendChild(split);
+
+        const list = document.createElement('div');
+        list.className = 'payments-list';
+        for (const c of costs) {
+          const item = document.createElement('div');
+          item.className = 'payment-item cost-item' + (c.id === editingId ? ' is-editing' : '');
+          const when = document.createElement('span');
+          when.className = 'payment-item-date';
+          when.textContent = formatPaidOn(c.spent_on);
+          const cat = document.createElement('span');
+          cat.className = 'payment-item-method';
+          cat.textContent = c.category || '—';
+          const what = document.createElement('span');
+          what.className = 'payment-item-note';
+          const vendor = document.createElement('b');
+          vendor.textContent = c.vendor || '';
+          what.appendChild(vendor);
+          const extra = [c.note, c.added_by && c.added_by !== 'Owner' ? `added by ${c.added_by}` : ''].filter(Boolean).join(' · ');
+          if (extra) what.append(document.createTextNode(`${c.vendor ? ' — ' : ''}${extra}`));
+          const rec = document.createElement('span');
+          rec.className = 'cost-item-receipt';
+          if (c.receipt_url) {
+            const a = document.createElement('a');
+            a.href = c.receipt_url;
+            a.target = '_blank';
+            a.rel = 'noopener';
+            if (/\.pdf$/i.test(c.receipt_path || '')) {
+              a.textContent = '📄 PDF';
+            } else {
+              const img = document.createElement('img');
+              img.src = c.receipt_url;
+              img.alt = 'Receipt';
+              img.loading = 'lazy';
+              a.appendChild(img);
+            }
+            rec.appendChild(a);
+          } else if (c.receipt_path) {
+            rec.textContent = loaded ? '📎' : '…';
+          }
+          const amt = document.createElement('span');
+          amt.className = 'payment-item-amount';
+          amt.textContent = formatCurrency(c.amount);
+          const actions = document.createElement('span');
+          actions.className = 'payment-item-actions';
+          const editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.className = 'link-btn';
+          editBtn.textContent = 'Edit';
+          editBtn.addEventListener('click', () => startEdit(c));
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'link-btn is-danger';
+          delBtn.textContent = 'Delete';
+          delBtn.addEventListener('click', () => {
+            if (!confirm(`Delete the ${formatCurrency(c.amount)} cost${c.vendor ? ` (${c.vendor})` : ''} from ${formatPaidOn(c.spent_on)}?`)) return;
+            apply(() => costRequest('DELETE', `&id=${encodeURIComponent(c.id)}`), 'Deleting…');
+          });
+          actions.append(editBtn, delBtn);
+          item.append(when, cat, what, rec, amt, actions);
+          list.appendChild(item);
+        }
+        panel.appendChild(list);
+      }
+
+      panel.appendChild(form);
+
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.className = 'link-btn payments-close';
+      close.textContent = 'Close';
+      close.addEventListener('click', () => {
+        window.fbpgReceipts.release(receipt);
+        panelRow.remove();
+      });
+      panel.appendChild(close);
+    }
+
+    resetForm();
+    renderPanel();
+    amountInput.focus();
+
+    // The list row only carries id + amount; fetch the full entries (with
+    // receipt view links) for the panel.
+    costRequest('GET', `&proposalId=${encodeURIComponent(proposal.id)}`)
+      .then((costs) => { proposal.costs = costs; })
+      .catch((err) => { loadError = err.message; })
+      .finally(() => {
+        loaded = true;
+        if (panelRow.isConnected && !editingId) renderPanel();
+      });
+  }
+
+  // ---- Staff names for /costs.html (fbpg_staff)
+
+  function toggleStaffPanel() {
+    const box = document.getElementById('staffPanel');
+    if (!box.hidden) { box.hidden = true; return; }
+    box.hidden = false;
+    box.innerHTML = '';
+
+    const title = document.createElement('div');
+    title.className = 'staff-panel-title';
+    title.textContent = 'Staff who can add job costs';
+    const help = document.createElement('div');
+    help.className = 'staff-panel-help';
+    help.append('They open ');
+    const link = document.createElement('a');
+    link.href = '/costs.html';
+    link.target = '_blank';
+    link.textContent = `${location.origin}/costs.html`;
+    help.append(link, ', enter the staff PIN, and pick their name. They only see job names and addresses — never prices, payments or profit.');
+    const list = document.createElement('div');
+    list.className = 'staff-list';
+    const form = document.createElement('form');
+    form.className = 'staff-add';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.placeholder = 'Name';
+    const add = document.createElement('button');
+    add.type = 'submit';
+    add.className = 'btn-record-payment';
+    add.textContent = '+ Add';
+    const status = document.createElement('span');
+    status.className = 'deposit-edit-status';
+    form.append(input, add, status);
+    box.append(title, help, list, form);
+
+    async function call(method, query, payload) {
+      const res = await fetch(`/api/proposals?resource=staff${query}`, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: payload ? JSON.stringify(payload) : undefined,
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.details || body.error || 'Request failed');
+      return body.staff;
+    }
+
+    function paint(staff) {
+      list.innerHTML = '';
+      if (!staff.length) list.innerHTML = '<span class="payments-none">No names yet.</span>';
+      for (const s of staff) {
+        const chip = document.createElement('span');
+        chip.className = 'staff-chip';
+        chip.textContent = s.name;
+        const x = document.createElement('button');
+        x.type = 'button';
+        x.className = 'link-btn is-danger';
+        x.textContent = '✕';
+        x.title = `Remove ${s.name}`;
+        x.addEventListener('click', async () => {
+          if (!confirm(`Remove ${s.name}? Costs they already added stay.`)) return;
+          try { paint(await call('DELETE', `&id=${encodeURIComponent(s.id)}`)); } catch (err) { status.textContent = err.message; }
+        });
+        chip.appendChild(x);
+        list.appendChild(chip);
+      }
+    }
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = input.value.trim();
+      if (!name) return;
+      status.textContent = '';
+      try {
+        paint(await call('POST', '', { name }));
+        input.value = '';
+        input.focus();
+      } catch (err) { status.textContent = err.message; }
+    });
+
+    list.innerHTML = '<span class="payments-none">Loading…</span>';
+    call('GET', '').then(paint).catch((err) => { list.textContent = err.message; });
+    input.focus();
+  }
+
   // ---- Linked client (fbpg_clients) -- shows the linked client's name, or a
   // "Link client" button for proposals saved before the client database
   // existed or whose name alone wasn't enough to match. Linking only sets
@@ -704,6 +1193,7 @@
     tr.appendChild(totalTd);
 
     tr.appendChild(buildPaymentsCell(proposal, tr));
+    tr.appendChild(buildCostsCell(proposal, tr));
 
     const createdTd = document.createElement('td');
     createdTd.className = 'history-created';
@@ -803,6 +1293,9 @@
       const inTab = label === 'All' ? searched : searched.filter((p) => statusOf(p) === label);
       const count = inTab.length;
       const dollars = inTab.reduce((sum, p) => sum + (Number(p.total_amount) || 0), 0);
+      const withCosts = inTab.filter((p) => (p.costs || []).length);
+      const costSum = withCosts.reduce((sum, p) => sum + costTotals(p).spent, 0);
+      const profitSum = withCosts.reduce((sum, p) => sum + costTotals(p).profit, 0);
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'status-tab' + (label === activeStatus ? ' is-active' : '') + (count ? '' : ' is-empty');
@@ -823,6 +1316,15 @@
       money.title = formatCurrency(dollars);
       btn.appendChild(top);
       btn.appendChild(money);
+      // Profit only counts jobs that have costs logged, so a job with no
+      // costs yet doesn't show as 100% profit.
+      if (withCosts.length) {
+        const profitEl = document.createElement('span');
+        profitEl.className = 'status-tab-profit' + (profitSum < 0 ? ' is-loss' : '');
+        profitEl.textContent = `${compactCurrency(Math.abs(profitSum))} ${profitSum < 0 ? 'loss' : 'profit'}`;
+        profitEl.title = `${withCosts.length} job${withCosts.length === 1 ? '' : 's'} with costs: ${formatCurrency(costSum)} costs, ${formatCurrency(profitSum)} profit`;
+        btn.appendChild(profitEl);
+      }
       btn.addEventListener('click', () => {
         activeStatus = label;
         const url = new URL(window.location.href);
@@ -838,6 +1340,15 @@
     if (active && tabsEl.scrollWidth > tabsEl.clientWidth) {
       tabsEl.scrollLeft = active.offsetLeft - (tabsEl.clientWidth - active.offsetWidth) / 2;
     }
+  }
+
+  function currentSearch() {
+    const q = filterInput.value.trim().toLowerCase();
+    return proposals.filter((p) => matchesFilter(p, q));
+  }
+
+  function refreshTabs() {
+    renderTabs(currentSearch());
   }
 
   function render() {
@@ -873,6 +1384,9 @@
       statusEl.className = 'history-status error';
     }
   }
+
+  document.getElementById('staffBtn').addEventListener('click', toggleStaffPanel);
+  document.getElementById('signOutBtn').addEventListener('click', () => window.fbSignOut && window.fbSignOut());
 
   (async function start() {
     await loadStatusOptions();

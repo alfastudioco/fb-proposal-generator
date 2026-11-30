@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FB Construction — Sign in</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body class="signin-body">
+
+<form class="signin-card" id="signinForm">
+  <h1>FB Construction</h1>
+  <p>Proposals</p>
+  <label for="signinPassword">Password</label>
+  <input type="password" id="signinPassword" autocomplete="current-password" required autofocus>
+  <button type="submit" class="btn-signin" id="signinBtn">Sign in</button>
+  <div class="signin-error" id="signinError" role="alert"></div>
+  <a class="signin-alt" href="/costs.html">Staff: add a job cost →</a>
+</form>
+
+<script>
+(function () {
+  const form = document.getElementById('signinForm');
+  const input = document.getElementById('signinPassword');
+  const btn = document.getElementById('signinBtn');
+  const errorEl = document.getElementById('signinError');
+  const nextParam = new URLSearchParams(location.search).get('next') || '/';
+  // Only ever send them back to a page on this site.
+  const next = /^\/(?!\/)/.test(nextParam) && !/^\/login\.html/.test(nextParam) ? nextParam : '/';
+
+  fetch('/api/public-config?action=me', { cache: 'no-store' })
+    .then((r) => r.json())
+    .then((b) => { if (b && b.role === 'owner') location.replace(next); })
+    .catch(() => {});
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    errorEl.textContent = '';
+    btn.disabled = true;
+    btn.textContent = 'Signing in…';
+    try {
+      const res = await fetch('/api/public-config?action=login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role: 'owner', password: input.value }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || 'Could not sign in');
+      location.replace(next);
+    } catch (err) {
+      errorEl.textContent = err.message;
+      input.value = '';
+      input.focus();
+      btn.disabled = false;
+      btn.textContent = 'Sign in';
+    }
+  });
+})();
+</script>
+</body>
+</html>

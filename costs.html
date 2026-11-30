@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1B3A6B">
+<title>FB Construction — Add a Cost</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body class="costs-body">
+
+<header class="costs-header">
+  <div>
+    <h1>FB Construction</h1>
+    <p>Job costs</p>
+  </div>
+  <button type="button" class="costs-who" id="whoBtn" hidden></button>
+</header>
+
+<main class="costs-main">
+
+  <!-- 1. PIN -->
+  <form class="costs-card" id="pinStep" hidden>
+    <h2>Enter the staff PIN</h2>
+    <input type="password" id="pinInput" inputmode="numeric" autocomplete="off" class="costs-input costs-pin" required>
+    <button type="submit" class="costs-primary" id="pinBtn">Continue</button>
+    <div class="costs-error" id="pinError" role="alert"></div>
+  </form>
+
+  <!-- 2. Name -->
+  <section class="costs-card" id="nameStep" hidden>
+    <h2>Who are you?</h2>
+    <div class="costs-names" id="nameList"></div>
+    <div class="costs-error" id="nameError" role="alert"></div>
+  </section>
+
+  <!-- 3. Add a cost -->
+  <form class="costs-card" id="costForm" hidden novalidate>
+    <h2>Add a cost</h2>
+
+    <label class="costs-label">Job</label>
+    <div id="jobPicked" class="costs-job-picked" hidden>
+      <div>
+        <div class="costs-job-name" id="jobPickedName"></div>
+        <div class="costs-job-addr" id="jobPickedAddr"></div>
+      </div>
+      <button type="button" class="link-btn" id="jobChange">Change</button>
+    </div>
+    <div id="jobSearchWrap">
+      <input type="search" id="jobSearch" class="costs-input" placeholder="Search client or address" autocomplete="off">
+      <div class="costs-job-list" id="jobList"></div>
+    </div>
+
+    <label class="costs-label" for="costAmount">Amount</label>
+    <div class="costs-amount-wrap">
+      <span>$</span>
+      <input type="text" id="costAmount" class="costs-input costs-amount" inputmode="decimal" placeholder="0.00" autocomplete="off">
+    </div>
+
+    <label class="costs-label" for="costVendor">Vendor / paid to</label>
+    <input type="text" id="costVendor" class="costs-input" list="vendorList" placeholder="Home Depot, sub's name…" autocomplete="off">
+    <datalist id="vendorList"></datalist>
+
+    <label class="costs-label">Category</label>
+    <div class="costs-chips" id="categoryChips"></div>
+
+    <label class="costs-label" for="costDate">Date</label>
+    <input type="date" id="costDate" class="costs-input">
+
+    <label class="costs-label" for="costNote">Note <span>(optional)</span></label>
+    <input type="text" id="costNote" class="costs-input" placeholder="What was it for?" autocomplete="off">
+
+    <label class="costs-label">Receipt <span>(optional)</span></label>
+    <label class="costs-receipt" id="receiptLabel">
+      <input type="file" id="costReceipt" accept="image/*,application/pdf" hidden>
+      <span id="receiptText">📷 Take or choose a photo</span>
+    </label>
+    <img id="receiptPreview" class="costs-receipt-preview" alt="" hidden>
+    <button type="button" class="link-btn" id="receiptClear" hidden>Remove photo</button>
+
+    <button type="submit" class="costs-primary" id="saveBtn">Save cost</button>
+    <div class="costs-error" id="saveError" role="alert"></div>
+    <div class="costs-saved" id="savedMsg" role="status"></div>
+  </form>
+
+  <section class="costs-card" id="mineCard" hidden>
+    <h2>Your entries this week</h2>
+    <div id="mineList" class="costs-mine"></div>
+  </section>
+
+</main>
+
+<script src="/receipts.js"></script>
+<script src="/costs.js"></script>
+</body>
+</html>

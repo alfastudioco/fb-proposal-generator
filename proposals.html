@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FB Construction — Past Proposals</title>
 <link rel="stylesheet" href="/styles.css">
+<script src="/auth-guard.js"></script>
 </head>
 <body>
 
@@ -16,9 +17,13 @@
     </div>
     <div class="history-header-actions">
       <a class="btn-secondary" href="/clients.html">Clients</a>
+      <button type="button" class="btn-secondary" id="staffBtn">Staff</button>
       <a class="btn-new" href="/">+ New Proposal</a>
+      <button type="button" class="link-btn signout-btn" id="signOutBtn">Sign out</button>
     </div>
   </header>
+
+  <div class="staff-panel" id="staffPanel" hidden></div>
 
   <input type="search" id="proposalFilter" class="clients-filter" placeholder="Search client, address, phone or #">
 
@@ -35,6 +40,7 @@
         <th>Date</th>
         <th>Total</th>
         <th>Payments</th>
+        <th>Costs</th>
         <th>Created</th>
         <th>Files</th>
       </tr>
@@ -44,6 +50,7 @@
 </div>
 
 <script src="/share.js"></script>
+<script src="/receipts.js"></script>
 <script src="/proposals.js"></script>
 </body>
 </html>
