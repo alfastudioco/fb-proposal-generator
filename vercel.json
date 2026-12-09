@@ -14,7 +14,7 @@
       "maxDuration": 60
     },
     "api/generate-full-proposal.js": {
-      "maxDuration": 60
+      "maxDuration": 300
     },
     "api/blueprint-upload-url.js": {
       "maxDuration": 30

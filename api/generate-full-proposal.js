@@ -265,19 +265,27 @@ starting estimates the contractor must verify.`;
     const anthropic = getAnthropicClient();
     const response = await anthropic.messages.create({
       model: MODEL,
-      max_tokens: 4096,
+      // A whole-house job runs well past 4096 output tokens; a cut-off reply
+      // comes back as an empty tool input, which used to show as "Done" with
+      // no rooms added.
+      max_tokens: 16000,
       tools: [DRAFT_TOOL],
       tool_choice: { type: 'tool', name: 'draft_full_proposal' },
       messages: [{ role: 'user', content: prompt }],
     });
 
+    if (response.stop_reason === 'max_tokens') {
+      throw new Error('This project is too big to draft in one pass — try describing half the rooms, then the rest.');
+    }
     const toolUse = response.content.find((block) => block.type === 'tool_use');
-    if (!toolUse) throw new Error('Model did not return a structured proposal');
+    if (!toolUse || !Array.isArray(toolUse.input.sections) || !toolUse.input.sections.length) {
+      throw new Error('The AI came back without any rooms — please try again.');
+    }
 
     return res.status(200).json(toolUse.input);
   } catch (err) {
     console.error('Full proposal draft failed:', err);
-    return res.status(502).json({ error: 'Could not draft proposal', details: err.message });
+    return res.status(502).json({ error: `Could not draft proposal. ${err.message}`, details: err.message });
   }
 }
 

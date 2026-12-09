@@ -1345,14 +1345,16 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ description }),
       });
-      const body = await res.json();
-      if (!res.ok) {
-        statusEl.textContent = body.error || 'Drafting failed.';
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || !Array.isArray(body.sections) || !body.sections.length) {
+        statusEl.textContent = res.status === 504
+          ? 'Drafting took too long — try describing half the rooms, then the rest.'
+          : body.error || 'Drafting failed — no rooms came back. Please try again.';
         statusEl.className = 'room-scope-status error';
         return;
       }
 
-      for (const s of body.sections || []) {
+      for (const s of body.sections) {
         const { left, right } = splitSnippetItems(s.items || []);
         state.sections.push({
           id: nextSectionId(),
