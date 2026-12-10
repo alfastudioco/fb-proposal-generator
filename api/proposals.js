@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const { getSupabaseClient } = require('../lib/supabase');
 const { requireRole } = require('../lib/auth');
+const { budgetByTrade, tradeNamesFor } = require('../lib/budget');
 
 // Lists past proposals (most recent first) for the history page. Does NOT
 // return signed URLs -- those are generated on demand, per-file, by
@@ -107,7 +108,7 @@ async function handlePayments(req, res, supabase) {
 //   POST   ?resource=staff { name } / DELETE ?resource=staff&id=<uuid>
 // Owner writes (no addedBy / no mine) return { costs } -- that job's full,
 // updated list; staff writes return their own recent list.
-const COST_FIELDS = 'id, proposal_id, amount, spent_on, vendor, category, note, receipt_path, added_by, created_at';
+const COST_FIELDS = 'id, proposal_id, amount, spent_on, vendor, category, trade, note, receipt_path, added_by, created_at';
 const COST_CATEGORIES = ['Materials', 'Subcontractor', 'Labor', 'Permits', 'Other'];
 const STAFF_WINDOW_DAYS = 7;
 const RECEIPT_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' };
@@ -139,6 +140,9 @@ function costRowFromBody(body, partial) {
     else row.category = c;
   }
   if (has('vendor')) row.vendor = cleanText(body.vendor, 120);
+  // Which budget trade this cost counts against (free text: a budget line's
+  // name, or blank for "not assigned").
+  if (has('trade')) row.trade = cleanText(body.trade, 120);
   if (has('note')) row.note = cleanText(body.note, 500);
   if (has('receiptPath')) {
     const p = cleanText(body.receiptPath, 200);
@@ -178,7 +182,7 @@ function staffWindowStart() {
 async function listMine(supabase, name) {
   const { data, error } = await supabase
     .from('fbpg_costs')
-    .select('id, amount, spent_on, vendor, category, note, receipt_path, created_at, job:fbpg_proposals(id, client_name, client_address)')
+    .select('id, amount, spent_on, vendor, category, trade, note, receipt_path, created_at, job:fbpg_proposals(id, client_name, client_address)')
     .eq('added_by', name)
     .gte('created_at', staffWindowStart())
     .order('created_at', { ascending: false });
@@ -201,7 +205,13 @@ async function handleCosts(req, res, supabase, role) {
   if (req.method === 'GET') {
     if (q.proposalId) {
       if (!isOwner) return res.status(403).json({ error: 'Not allowed' });
-      return res.status(200).json({ costs: await listCosts(supabase, String(q.proposalId)) });
+      const proposalId = String(q.proposalId);
+      const [costs, budget] = await Promise.all([listCosts(supabase, proposalId), loadJobBudget(supabase, proposalId)]);
+      return res.status(200).json({
+        costs,
+        budgetByTrade: budgetByTrade(budget.sections, budget.job_budget),
+        trades: tradeNamesFor(budget.sections, budget.job_budget),
+      });
     }
     if (!mine) return res.status(400).json({ error: 'proposalId or mine is required' });
     return res.status(200).json({ costs: await listMine(supabase, mine) });
@@ -258,8 +268,25 @@ async function handleCosts(req, res, supabase, role) {
   return res.status(405).json({ error: 'Method not allowed' });
 }
 
+async function loadJobBudget(supabase, proposalId) {
+  const { data, error } = await supabase
+    .from('fbpg_proposals')
+    .select('sections, job_budget')
+    .eq('id', proposalId)
+    .maybeSingle();
+  if (error) throw error;
+  return data || {};
+}
+
 async function handleJobs(req, res, supabase) {
   if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
+  // ?tradesFor=<id>: just the job's trade names for the staff page's Trade
+  // dropdown -- names only, never budget amounts or prices.
+  const tradesFor = cleanText((req.query || {}).tradesFor, 64);
+  if (tradesFor) {
+    const budget = await loadJobBudget(supabase, tradesFor);
+    return res.status(200).json({ trades: tradeNamesFor(budget.sections, budget.job_budget) });
+  }
   const { data, error } = await supabase
     .from('fbpg_proposals')
     .select('id, proposal_num, client_name, client_address, status, created_at')

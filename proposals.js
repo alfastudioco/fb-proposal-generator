@@ -514,7 +514,9 @@
     return left < 0 ? `${formatCurrency(-left)} over` : `${formatCurrency(left)} left`;
   }
 
-  async function costRequest(method, query, payload) {
+  // Returns the job's cost list, or (full) the whole response -- the panel's
+  // first load also gets budgetByTrade and the trade names.
+  async function costRequest(method, query, payload, full) {
     const res = await fetch(`/api/proposals?resource=costs${query}`, {
       method,
       headers: { 'Content-Type': 'application/json' },
@@ -522,7 +524,48 @@
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.details || body.error || 'Cost request failed');
-    return body.costs;
+    return full ? body : body.costs;
+  }
+
+  const tradeKey = (s) => String(s || '').trim().toLowerCase();
+
+  // Budget vs spent per trade. Costs with no trade go under "Not assigned";
+  // a trade that was spent on but never budgeted shows "—" for budget.
+  function tradeTable(budgetTrades, costs) {
+    const rows = new Map();
+    budgetTrades.forEach((b) => rows.set(tradeKey(b.trade), { trade: b.trade, budget: Number(b.amount) || 0, spent: 0, budgeted: true }));
+    let unassigned = 0;
+    costs.forEach((c) => {
+      const amount = Number(c.amount) || 0;
+      const key = tradeKey(c.trade);
+      if (!key) { unassigned += amount; return; }
+      if (!rows.has(key)) rows.set(key, { trade: c.trade.trim(), budget: 0, spent: 0, budgeted: false });
+      rows.get(key).spent += amount;
+    });
+    const table = document.createElement('table');
+    table.className = 'budget-vs-actual budget-by-trade';
+    const addRow = (cells, tag, diffClass) => {
+      const tr = document.createElement('tr');
+      cells.forEach((text, i) => {
+        const cell = document.createElement(tag);
+        cell.textContent = text;
+        if (i === 3 && diffClass) cell.className = diffClass;
+        tr.appendChild(cell);
+      });
+      table.appendChild(tr);
+    };
+    addRow(['By trade', 'Budget', 'Spent', 'Difference'], 'th');
+    rows.forEach((r) => {
+      const spent = Math.round(r.spent * 100) / 100;
+      if (!r.budgeted) {
+        addRow([r.trade, '—', formatCurrency(spent), 'not budgeted'], 'td', 'is-over');
+        return;
+      }
+      const left = Math.round((r.budget - spent) * 100) / 100;
+      addRow([r.trade, formatCurrency(r.budget), spent ? formatCurrency(spent) : '—', budgetLeftText(left)], 'td', left < 0 ? 'is-over' : 'is-under');
+    });
+    if (unassigned) addRow(['Not assigned', '', formatCurrency(Math.round(unassigned * 100) / 100), ''], 'td');
+    return table;
   }
 
   // "$62,400 costs" / "$89,475 profit · 59%" + the button that opens the panel.
@@ -671,6 +714,36 @@
       catBtns.forEach((b) => b.classList.toggle('is-active', b.textContent === category));
     }
 
+    // Which budget trade the cost counts against. Options arrive with the
+    // job's costs (its budget trades, or the standard list).
+    let budgetTrades = [];
+    const tradeSelect = document.createElement('select');
+    tradeSelect.className = 'cost-trade';
+    tradeSelect.title = 'Which budget trade this cost counts against';
+    function fillTradeOptions(names) {
+      const keep = tradeSelect.value;
+      tradeSelect.innerHTML = '';
+      const blank = document.createElement('option');
+      blank.value = '';
+      blank.textContent = 'Trade (optional)';
+      tradeSelect.appendChild(blank);
+      [...names, 'Other'].forEach((n) => ensureTradeOption(n));
+      tradeSelect.value = keep;
+    }
+    function ensureTradeOption(name) {
+      if (!name || [...tradeSelect.options].some((o) => tradeKey(o.value) === tradeKey(name))) return;
+      const o = document.createElement('option');
+      o.value = name;
+      o.textContent = name;
+      tradeSelect.appendChild(o);
+    }
+    function setTrade(name) {
+      ensureTradeOption(name);
+      const match = [...tradeSelect.options].find((o) => tradeKey(o.value) === tradeKey(name));
+      tradeSelect.value = match ? match.value : '';
+    }
+    fillTradeOptions([]);
+
     const noteInput = document.createElement('input');
     noteInput.type = 'text';
     noteInput.placeholder = 'Note (optional)';
@@ -724,7 +797,7 @@
     const formStatus = document.createElement('div');
     formStatus.className = 'deposit-edit-status payment-form-status';
 
-    form.append(amountInput, dateInput, vendorInput, catWrap, noteInput, fileBtn, fileInput, submitBtn, cancelEditBtn, formStatus);
+    form.append(amountInput, dateInput, vendorInput, tradeSelect, catWrap, noteInput, fileBtn, fileInput, submitBtn, cancelEditBtn, formStatus);
 
     function currentEditing() {
       return (proposal.costs || []).find((c) => c.id === editingId) || null;
@@ -739,6 +812,7 @@
       dateInput.value = todayIso();
       vendorInput.value = '';
       noteInput.value = '';
+      tradeSelect.value = '';
       setCategory('Materials');
       submitBtn.textContent = '+ Add cost';
       cancelEditBtn.classList.add('is-hidden');
@@ -754,6 +828,7 @@
       dateInput.value = cost.spent_on;
       vendorInput.value = cost.vendor || '';
       noteInput.value = cost.note || '';
+      setTrade(cost.trade || '');
       setCategory(cost.category || 'Other');
       submitBtn.textContent = 'Save changes';
       cancelEditBtn.classList.remove('is-hidden');
@@ -802,6 +877,7 @@
         spentOn: dateInput.value,
         vendor: vendorInput.value.trim(),
         category,
+        trade: tradeSelect.value,
         note: noteInput.value.trim(),
       };
       const picked = receipt;
@@ -844,6 +920,9 @@
       panel.appendChild(sums);
 
       if (budget !== null) panel.appendChild(budgetVsActualTable({ total, spent, budget, left }));
+      if (costs.length && (budgetTrades.length || costs.some((c) => tradeKey(c.trade)))) {
+        panel.appendChild(tradeTable(budgetTrades, costs));
+      }
 
       if (loadError) {
         const err = document.createElement('div');
@@ -871,7 +950,7 @@
           when.textContent = formatPaidOn(c.spent_on);
           const cat = document.createElement('span');
           cat.className = 'payment-item-method';
-          cat.textContent = c.category || '—';
+          cat.textContent = [c.trade, c.category].filter(Boolean).join(' · ') || '—';
           const what = document.createElement('span');
           what.className = 'payment-item-note';
           const vendor = document.createElement('b');
@@ -943,8 +1022,12 @@
 
     // The list row only carries id + amount; fetch the full entries (with
     // receipt view links) for the panel.
-    costRequest('GET', `&proposalId=${encodeURIComponent(proposal.id)}`)
-      .then((costs) => { proposal.costs = costs; })
+    costRequest('GET', `&proposalId=${encodeURIComponent(proposal.id)}`, null, true)
+      .then((body) => {
+        proposal.costs = body.costs || [];
+        budgetTrades = body.budgetByTrade || [];
+        fillTradeOptions(body.trades || []);
+      })
       .catch((err) => { loadError = err.message; })
       .finally(() => {
         loaded = true;

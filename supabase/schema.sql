@@ -173,3 +173,8 @@ notify pgrst, 'reload schema';
 alter table fbpg_proposals add column if not exists job_budget jsonb;
 alter table fbpg_proposals add column if not exists budget_total numeric;
 notify pgrst, 'reload schema';
+
+-- Phase 9: which budget trade a logged cost counts against (free text,
+-- matched by name to the proposal's budget lines; blank = not assigned).
+alter table fbpg_costs add column if not exists trade text;
+notify pgrst, 'reload schema';

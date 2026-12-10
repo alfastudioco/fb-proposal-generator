@@ -162,8 +162,43 @@
 
   function jobLabel(j) { return j.client_name || `Proposal #${j.proposal_num}`; }
 
+  // ---- trade (which budget line the cost counts against) ---------------------
+  // The picked job's budget trade names (or a standard list); names only.
+
+  let tradesJobId = null;
+  function fillTrades(names) {
+    const select = $('costTrade');
+    select.innerHTML = '';
+    const blank = document.createElement('option');
+    blank.value = '';
+    blank.textContent = 'Pick a trade';
+    select.appendChild(blank);
+    [...names, 'Other'].forEach((n) => {
+      if ([...select.options].some((o) => o.value.toLowerCase() === n.toLowerCase())) return;
+      const o = document.createElement('option');
+      o.value = n;
+      o.textContent = n;
+      select.appendChild(o);
+    });
+  }
+
+  async function loadTrades() {
+    const job = state.job;
+    if (!job) { tradesJobId = null; fillTrades([]); return; }
+    if (tradesJobId === job.id) return;
+    tradesJobId = job.id;
+    fillTrades([]);
+    try {
+      const body = await api(`/api/proposals?resource=jobs&tradesFor=${encodeURIComponent(job.id)}`);
+      if (state.job && state.job.id === job.id) fillTrades(body.trades || []);
+    } catch {
+      // Trade is optional; the dropdown just keeps "Other".
+    }
+  }
+
   function pickJob(job) {
     state.job = job;
+    loadTrades();
     const recent = readJson(RECENT_JOBS_KEY, []).filter((id) => id !== job.id);
     recent.unshift(job.id);
     localStorage.setItem(RECENT_JOBS_KEY, JSON.stringify(recent.slice(0, 5)));
@@ -174,6 +209,7 @@
   function restoreRecentJob() {
     const [lastId] = readJson(RECENT_JOBS_KEY, []);
     state.job = state.jobs.find((j) => j.id === lastId) || null;
+    loadTrades();
   }
 
   function renderJobs() {
@@ -213,6 +249,7 @@
   $('jobSearch').addEventListener('input', renderJobs);
   $('jobChange').addEventListener('click', () => {
     state.job = null;
+    loadTrades();
     renderJobs();
     $('jobSearch').focus();
   });
@@ -315,6 +352,7 @@
         spentOn,
         vendor,
         category: state.category,
+        trade: $('costTrade').value,
         note: $('costNote').value.trim(),
         receiptPath,
         addedBy: state.name,
@@ -324,6 +362,7 @@
       $('costAmount').value = '';
       $('costVendor').value = '';
       $('costNote').value = '';
+      $('costTrade').value = '';
       clearReceipt();
       renderMine(body.costs);
     } catch (err) {
@@ -359,7 +398,7 @@
       const job = c.job ? jobLabel(c.job) : 'Job';
       row.querySelector('b').textContent = money(c.amount);
       row.querySelector('.costs-mine-top span').textContent = job;
-      row.querySelector('.costs-mine-sub').textContent = [niceDate(c.spent_on), c.category, c.vendor, c.receipt_path ? '📎 receipt' : '']
+      row.querySelector('.costs-mine-sub').textContent = [niceDate(c.spent_on), c.trade, c.category, c.vendor, c.receipt_path ? '📎 receipt' : '']
         .filter(Boolean).join(' · ');
       const del = row.querySelector('button');
       del.addEventListener('click', async () => {
@@ -380,6 +419,7 @@
   // ---- go -------------------------------------------------------------------------------
 
   $('costDate').value = todayIso();
+  fillTrades([]);
   renderCategories();
   renderVendors();
   start();

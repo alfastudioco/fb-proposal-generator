@@ -1208,6 +1208,7 @@
   const targetMarkupInput = el('targetMarkup');
 
   function renderJobBudget() {
+    refreshTradeOptions();
     renderBudgetLines(jobBudgetList, state.jobBudget, () => {
       refreshBudgetViews();
       // Room badges switch between markup and cost when whole-job lines
@@ -1241,6 +1242,38 @@
   });
 
   totalsCostLine.addEventListener('click', () => showSidebarTab('budget'));
+
+  // Pick-or-type list for budget line names: the standard trades plus any
+  // name already used on this proposal. Keep in sync with lib/budget.js.
+  const STANDARD_TRADES = [
+    'Demo', 'Framing', 'Insulation', 'Electrical', 'Plumbing', 'HVAC', 'Drywall', 'Patch & paint', 'Painting',
+    'Flooring', 'Tile', 'Trim work', 'Cabinetry', 'Countertops', 'Doors', 'Windows', 'Stairs & railing',
+    'Roofing', 'Siding', 'Concrete', 'Masonry', 'Appliances', 'Fixtures', 'Permits', 'Dumpster & cleanup',
+  ];
+  let tradeOptionsKey = '';
+  function refreshTradeOptions() {
+    const used = [...state.jobBudget, ...state.sections.flatMap((s) => s.budget || [])]
+      .map((l) => (l.label || '').trim()).filter(Boolean);
+    const seen = new Set();
+    const names = [...STANDARD_TRADES, ...used].filter((n) => {
+      const k = n.toLowerCase();
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+    const key = names.join('|');
+    // Only rebuilt when rooms/lines are redrawn (not per keystroke, which
+    // would add half-typed names and disturb an open suggestion list).
+    if (key === tradeOptionsKey) return;
+    tradeOptionsKey = key;
+    const list = el('tradeOptions');
+    list.innerHTML = '';
+    names.forEach((n) => {
+      const o = document.createElement('option');
+      o.value = n;
+      list.appendChild(o);
+    });
+  }
 
   // Budget tab (room list + job totals) and the line under the grand total.
   function refreshBudgetViews() {
@@ -1394,6 +1427,7 @@
   }
 
   function renderRooms() {
+    refreshTradeOptions();
     roomsList.innerHTML = '';
     state.sections.forEach((section, sectionIndex) => {
       const card = roomCardTemplate.content.cloneNode(true);

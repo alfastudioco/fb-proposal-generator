@@ -1673,3 +1673,11 @@ button.btn-new { border: none; font-family: inherit; cursor: pointer; }
 .budget-vs-actual .is-under { color: #1E6B34; font-weight: bold; }
 .btn-file.btn-delete-proposal { color: #B3261E; border-color: #E8B4AE; }
 .btn-file.btn-delete-proposal:hover { background: #FDECEA; }
+
+/* Trade dropdown on logged costs (proposals.js cost form, costs.html) */
+.cost-form .cost-trade { width: 170px; padding: 7px 8px; font-size: 12px; font-family: inherit; border: 1px solid var(--border); border-radius: 4px; background: #fff; }
+.costs-select { appearance: auto; }
+.budget-by-trade { margin-top: 0; }
+@media (max-width: 900px) {
+  .cost-form .cost-trade { width: 100%; padding: 10px; font-size: 16px; }
+}

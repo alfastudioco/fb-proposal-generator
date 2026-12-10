@@ -334,9 +334,11 @@
   </details>
 </template>
 
+<datalist id="tradeOptions"></datalist>
+
 <template id="budgetLineTemplate">
   <div class="budget-line">
-    <input type="text" class="bl-label" placeholder="Trade (e.g. Electrical)">
+    <input type="text" class="bl-label" list="tradeOptions" placeholder="Pick or type a trade" autocomplete="off">
     <input type="number" class="bl-amount" placeholder="0" min="0" step="any" inputmode="decimal">
     <button type="button" class="btn-remove bl-remove" title="Remove line">×</button>
   </div>
