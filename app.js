@@ -330,6 +330,8 @@
     showPaymentsSummary(null);
     setClientLink(null);
     state.paymentTermLines = [];
+    state.jobBudget = [];
+    renderJobBudget();
 
     el('clientName').value = (data.client && data.client.name) || '';
     el('propertyAddress').value = (data.client && data.client.address) || '';
@@ -827,6 +829,7 @@
       leftScope: (s.leftScope || []).map((it) => ({ ...it })),
       rightScope: (s.rightScope || []).map((it) => ({ ...it })),
       lineItems: copyLineItems(s.lineItems),
+      budget: copyBudget(s.budget),
     }));
     setShowTotalOnly(sectionsShowTotalOnly(newData.sections));
     state.clientSupplied = Array.isArray(newData.clientSupplied) ? [...newData.clientSupplied] : [];
@@ -1014,6 +1017,282 @@
     recalcTotals();
   }
 
+  // ---- Cost budgets: what the job will cost you (never printed) -------------
+  // section.budget = [{ label, amount }] for that room only; state.jobBudget
+  // holds whole-house trades. Saved with the proposal (lib/budget.js);
+  // the PDF/Word renderers ignore both.
+
+  const TARGET_MARKUP_KEY = 'fbpg_target_markup';
+  const DEFAULT_TARGET_MARKUP = 35;
+  const budgetLineTemplate = el('budgetLineTemplate');
+  const openRoomBudgetIds = new Set();
+  state.jobBudget = [];
+
+  function targetMarkup() {
+    const raw = localStorage.getItem(TARGET_MARKUP_KEY);
+    const n = Number(raw);
+    return raw !== null && raw !== '' && Number.isFinite(n) && n >= 0 ? n : DEFAULT_TARGET_MARKUP;
+  }
+
+  function copyBudget(lines) {
+    return Array.isArray(lines) ? lines.map((l) => ({ label: l.label || '', amount: Number(l.amount) || 0 })) : [];
+  }
+
+  function collectBudget(lines) {
+    const out = (lines || [])
+      .filter((l) => (l.label || '').trim() || Number(l.amount))
+      .map((l) => ({ label: (l.label || '').trim(), amount: Number(l.amount) || 0 }));
+    return out.length ? out : undefined;
+  }
+
+  function budgetSum(lines) {
+    return Math.round((lines || []).reduce((sum, l) => sum + (Number(l.amount) || 0), 0) * 100) / 100;
+  }
+
+  function priceAtTarget(cost) {
+    return Math.round(cost * (1 + targetMarkup() / 100));
+  }
+
+  function markupText(price, cost) {
+    return `${Math.round(((price - cost) / cost) * 100)}%`;
+  }
+
+  function isUnderTarget(price, cost) {
+    return (price - cost) / cost * 100 < targetMarkup() - 0.5;
+  }
+
+  function profitHtml(price, cost) {
+    const profit = price - cost;
+    return profit < 0 ? `<span class="warn">Loss <b>${formatCurrency(-profit)}</b></span>` : `<span>Profit <b>${formatCurrency(profit)}</b></span>`;
+  }
+
+  function tradeLabelsOf(section) {
+    const labels = [...(section.leftScope || []), ...(section.rightScope || [])]
+      .filter((it) => it.type === 'tradeLabel')
+      .map((it) => (it.text || '').trim())
+      .filter(Boolean);
+    return [...new Set(labels)];
+  }
+
+  // Whole-job figures. With whole-house lines the price is the whole
+  // proposal; with room costs only, just the rooms that have costs (a room
+  // nobody has priced out yet would otherwise look like pure profit).
+  function jobBudgetSummary() {
+    const jobCost = budgetSum(state.jobBudget);
+    const costed = state.sections.filter((s) => budgetSum(s.budget) > 0);
+    const cost = jobCost + costed.reduce((sum, s) => sum + budgetSum(s.budget), 0);
+    if (!(cost > 0)) return null;
+    const rooms = jobCost > 0 ? state.sections : costed;
+    const price = rooms.reduce((sum, s) => sum + (Number(s.price) || 0), 0);
+    return { cost, price, wholeJob: jobCost > 0, roomsCounted: costed.length, roomsTotal: state.sections.length };
+  }
+
+  // Draws editable { label, amount } rows. Typing updates the line and calls
+  // onChange without redrawing (so the cursor stays put); removing redraws.
+  function renderBudgetLines(container, lines, onChange) {
+    container.innerHTML = '';
+    lines.forEach((line, index) => {
+      const frag = budgetLineTemplate.content.cloneNode(true);
+      const labelInput = frag.querySelector('.bl-label');
+      const amountInput = frag.querySelector('.bl-amount');
+      labelInput.value = line.label;
+      amountInput.value = line.amount || '';
+      labelInput.addEventListener('input', () => { line.label = labelInput.value; onChange(); });
+      amountInput.addEventListener('input', () => { line.amount = Number(amountInput.value) || 0; onChange(); });
+      // Enter in an amount jumps to the next line's amount (handy when
+      // pricing out a list of placeholders top to bottom).
+      amountInput.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        const amounts = container.querySelectorAll('.bl-amount');
+        if (amounts[index + 1]) amounts[index + 1].focus();
+      });
+      frag.querySelector('.bl-remove').addEventListener('click', () => {
+        lines.splice(index, 1);
+        renderBudgetLines(container, lines, onChange);
+        onChange();
+      });
+      container.appendChild(frag);
+    });
+  }
+
+  function focusLastBudgetLabel(container) {
+    const labels = container.querySelectorAll('.bl-label');
+    if (labels.length) labels[labels.length - 1].focus();
+  }
+
+  // Small tag in a collapsed room's header. Once there are whole-house
+  // lines a per-room markup would look too rosy (that room's share of the
+  // electrical isn't in it), so it shows the room's own cost instead.
+  function roomCostBadge(section) {
+    const cost = budgetSum(section.budget);
+    if (!(cost > 0)) return null;
+    const badge = document.createElement('span');
+    badge.className = 'cost-badge';
+    if (budgetSum(state.jobBudget) > 0) {
+      badge.textContent = `${formatCurrency(cost)} cost`;
+    } else {
+      const price = Number(section.price) || 0;
+      badge.textContent = `${markupText(price, cost)} markup`;
+      badge.classList.add(isUnderTarget(price, cost) ? 'is-low' : 'is-ok');
+    }
+    return badge;
+  }
+
+  function renderRoomBudgetSum(section, sumEl, setPriceBtn) {
+    const cost = budgetSum(section.budget);
+    const price = Number(section.price) || 0;
+    setPriceBtn.hidden = true;
+    if (!(cost > 0)) {
+      sumEl.innerHTML = '<span class="budget-sum-empty">Enter what each trade will cost you.</span>';
+      return;
+    }
+    const target = targetMarkup();
+    const low = isUnderTarget(price, cost);
+    sumEl.innerHTML = `<span>Cost <b>${formatCurrency(cost)}</b></span>${profitHtml(price, cost)}`
+      + `<span class="${low ? 'warn' : 'good'}">Markup ${markupText(price, cost)}${low ? ` ⚠ under ${target}%` : ''}</span>`;
+    // Only offered when under target (never suggests a lower price). Rooms
+    // with line items take their price from the lines, so nothing to set.
+    const suggested = priceAtTarget(cost);
+    if (low && !(section.lineItems && section.lineItems.length)) {
+      setPriceBtn.hidden = false;
+      setPriceBtn.textContent = `Set price to cost + ${target}% → ${formatCurrency(suggested)}`;
+    }
+  }
+
+  // Wires the "My costs" box in one room card; returns a function that
+  // refreshes its totals line (called when the room's price changes).
+  function setupRoomBudget(card, section, priceInput, onPriceSet) {
+    const box = card.querySelector('.room-budget');
+    const list = card.querySelector('.room-budget-lines');
+    const sumEl = card.querySelector('.room-budget-sum');
+    const setPriceBtn = card.querySelector('.room-budget-set-price');
+    if (!Array.isArray(section.budget)) section.budget = [];
+
+    const refreshSum = () => renderRoomBudgetSum(section, sumEl, setPriceBtn);
+    const onChange = () => { refreshSum(); onPriceSet(false); refreshBudgetViews(); };
+    const draw = () => renderBudgetLines(list, section.budget, onChange);
+
+    box.open = openRoomBudgetIds.has(section.id);
+    box.addEventListener('toggle', () => {
+      if (!box.open) { openRoomBudgetIds.delete(section.id); return; }
+      openRoomBudgetIds.add(section.id);
+      // First open: start from the room's trade headings as placeholders.
+      if (!section.budget.length) {
+        section.budget = tradeLabelsOf(section).map((label) => ({ label, amount: 0 }));
+        if (!section.budget.length) section.budget.push({ label: '', amount: 0 });
+        draw();
+      }
+    });
+    card.querySelector('.add-room-budget-line').addEventListener('click', () => {
+      section.budget.push({ label: '', amount: 0 });
+      draw();
+      focusLastBudgetLabel(list);
+    });
+    setPriceBtn.addEventListener('click', () => {
+      const cost = budgetSum(section.budget);
+      if (!(cost > 0)) return;
+      section.price = priceAtTarget(cost);
+      priceInput.value = section.price;
+      refreshSum();
+      onPriceSet(true);
+    });
+
+    draw();
+    refreshSum();
+    return refreshSum;
+  }
+
+  const jobBudgetList = el('jobBudgetList');
+  const totalsCostLine = el('totalsCostLine');
+  const targetMarkupInput = el('targetMarkup');
+
+  function renderJobBudget() {
+    renderBudgetLines(jobBudgetList, state.jobBudget, () => {
+      refreshBudgetViews();
+      // Room badges switch between markup and cost when whole-job lines
+      // appear or go away.
+      roomsList.querySelectorAll('.room-card').forEach((card) => {
+        const section = state.sections.find((s) => String(s.id) === card.dataset.sectionId);
+        const meta = card.querySelector('.room-summary-meta');
+        if (!section || !meta) return;
+        const old = meta.querySelector('.cost-badge');
+        if (old) old.remove();
+        const badge = roomCostBadge(section);
+        if (badge) meta.appendChild(badge);
+      });
+    });
+    refreshBudgetViews();
+  }
+
+  el('addJobBudgetLine').addEventListener('click', () => {
+    state.jobBudget.push({ label: '', amount: 0 });
+    renderJobBudget();
+    focusLastBudgetLabel(jobBudgetList);
+  });
+
+  targetMarkupInput.value = targetMarkup();
+  targetMarkupInput.addEventListener('input', () => {
+    const n = Number(targetMarkupInput.value);
+    if (targetMarkupInput.value === '' || !Number.isFinite(n) || n < 0) return;
+    localStorage.setItem(TARGET_MARKUP_KEY, String(n));
+    renderRooms();
+    refreshBudgetViews();
+  });
+
+  totalsCostLine.addEventListener('click', () => showSidebarTab('budget'));
+
+  // Budget tab (room list + job totals) and the line under the grand total.
+  function refreshBudgetViews() {
+    const roomList = el('roomBudgetList');
+    roomList.innerHTML = '';
+    const costed = state.sections.filter((s) => budgetSum(s.budget) > 0);
+    costed.forEach((s) => {
+      const row = document.createElement('div');
+      row.className = 'room-budget-row';
+      const name = document.createElement('span');
+      const labels = (s.budget || []).filter((l) => Number(l.amount) > 0).map((l) => l.label.trim()).filter(Boolean);
+      name.textContent = `${s.title.trim() || 'Untitled room'}${labels.length ? ` — ${labels.join(', ')}` : ''}`;
+      const amount = document.createElement('b');
+      amount.textContent = formatCurrency(budgetSum(s.budget));
+      row.append(name, amount);
+      roomList.appendChild(row);
+    });
+    const without = state.sections.filter((s) => !(budgetSum(s.budget) > 0)).map((s) => s.title.trim() || 'Untitled room');
+    if (without.length) {
+      const row = document.createElement('div');
+      row.className = 'room-budget-row is-empty';
+      row.textContent = `${costed.length ? 'No room costs: ' : 'None yet: '}${without.join(', ')}`;
+      roomList.appendChild(row);
+    }
+
+    const totalsEl = el('jobBudgetTotals');
+    const s = jobBudgetSummary();
+    if (!s) {
+      totalsEl.innerHTML = '<p class="field-hint">Enter costs above or inside a room to see your cost, profit and markup.</p>';
+      totalsCostLine.classList.add('is-hidden');
+      return;
+    }
+    const target = targetMarkup();
+    const low = isUnderTarget(s.price, s.cost);
+    const profit = s.price - s.cost;
+    const scope = s.wholeJob
+      ? 'Price is the whole proposal total.'
+      : `Counts ${s.roomsCounted} of ${s.roomsTotal} room${s.roomsTotal === 1 ? '' : 's'} (only rooms with costs).`;
+    const need = priceAtTarget(s.cost);
+    totalsEl.innerHTML = `
+      <div class="job-budget-grid">
+        <div><div class="k">Price</div><div class="v">${formatCurrency(s.price)}</div></div>
+        <div><div class="k">My cost</div><div class="v">${formatCurrency(s.cost)}</div></div>
+        <div><div class="k">${profit < 0 ? 'Loss' : 'Profit'}</div><div class="v${profit < 0 ? ' warn' : ''}">${formatCurrency(Math.abs(profit))}</div></div>
+        <div><div class="k">Markup</div><div class="v ${low ? 'warn' : 'good'}">${markupText(s.price, s.cost)}</div></div>
+      </div>
+      <div class="job-budget-note">${scope}</div>
+      ${low ? `<div class="job-budget-note warn">To hit ${target}%: price ${formatCurrency(need)} (+${formatCurrency(need - s.price)})</div>` : ''}`;
+    totalsCostLine.classList.remove('is-hidden');
+    totalsCostLine.innerHTML = `Cost ${formatCurrency(s.cost)} · Markup <span class="${low ? 'warn' : 'good'}">${markupText(s.price, s.cost)}</span>`;
+  }
+
   function addRoom() {
     const id = nextSectionId();
     state.sections.push({
@@ -1135,7 +1414,11 @@
           ? `${lines} line${lines === 1 ? '' : 's'}${bullets ? ` · ${bullets} item${bullets === 1 ? '' : 's'}` : ''}`
           : `${bullets} item${bullets === 1 ? '' : 's'}`;
         summaryPrice.textContent = formatCurrency(Number(section.price) || 0);
+        const badge = roomCostBadge(section);
+        if (badge) summaryMeta.appendChild(badge);
+        if (refreshRoomBudget) refreshRoomBudget();
       };
+      let refreshRoomBudget = null;
       updateSummary();
 
       cardEl.addEventListener('toggle', () => {
@@ -1167,6 +1450,14 @@
         section.price = Number(priceInput.value) || 0;
         updateSummary();
         recalcTotals();
+      });
+
+      refreshRoomBudget = setupRoomBudget(card, section, priceInput, (priceChanged) => {
+        updateSummary();
+        if (priceChanged) {
+          recalcTotals();
+          schedulePreviewRefresh();
+        }
       });
 
       const priceLabelInput = card.querySelector('.room-price-label-input');
@@ -1628,6 +1919,7 @@
   function recalcTotals() {
     const total = state.sections.reduce((sum, s) => sum + (Number(s.price) || 0), 0);
     totalsAmountEl.textContent = formatCurrency(total);
+    refreshBudgetViews();
   }
 
   // ---- Collect form state into the §7 proposal data model -------------------
@@ -1660,7 +1952,10 @@
         leftScope: forPreview ? s.leftScope.map((it) => ({ ...it })) : s.leftScope.filter((it) => it.text.trim()),
         rightScope: forPreview ? s.rightScope.map((it) => ({ ...it })) : s.rightScope.filter((it) => it.text.trim()),
         lineItems: collectLineItems(s, forPreview),
+        // Owner-only cost lines: saved, never sent to the preview.
+        budget: forPreview ? undefined : collectBudget(s.budget),
       })),
+      jobBudget: forPreview ? undefined : collectBudget(state.jobBudget),
       clientSupplied: forPreview ? [...state.clientSupplied] : state.clientSupplied.filter((t) => t.trim()),
       notes: el('notes').value.trim(),
       totalLabel: el('totalLabel').value.trim(),
@@ -1735,8 +2030,11 @@
         leftScope: (s.leftScope || []).map((it) => ({ ...it })),
         rightScope: (s.rightScope || []).map((it) => ({ ...it })),
         lineItems: copyLineItems(s.lineItems),
+        budget: copyBudget(s.budget),
       }));
       setShowTotalOnly(sectionsShowTotalOnly(p.sections));
+      state.jobBudget = copyBudget(p.job_budget);
+      renderJobBudget();
 
       state.clientSupplied = Array.isArray(p.client_supplied) ? [...p.client_supplied] : [];
 
@@ -2005,7 +2303,8 @@
         if (asNewVersion) el('proposalNum').value = state.savedProposalNum;
         return;
       }
-      generateStatus.textContent = 'Done.';
+      generateStatus.textContent = body.budgetWarning || 'Done.';
+      if (body.budgetWarning) generateStatus.className = 'generate-status error';
       // The server saved/linked the client -- keep the link so the next
       // Generate updates that same record.
       if (body.clientId) setClientLink(body.clientId, data.client.name);

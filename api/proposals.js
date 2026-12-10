@@ -312,6 +312,35 @@ const STAFF_RESOURCES = {
   'receipt-upload': handleReceiptUpload,
 };
 
+// DELETE ?id=<uuid>: the proposal row (its payments and costs go with it,
+// on delete cascade), then its Word/PDF and any receipt photos. Files are
+// removed after the row so a failed delete never leaves a proposal
+// pointing at missing files; leftover files are only logged.
+async function deleteProposal(res, supabase, id) {
+  const { data: row, error } = await supabase
+    .from('fbpg_proposals')
+    .select('id, docx_storage_path, pdf_storage_path, costs:fbpg_costs(receipt_path)')
+    .eq('id', id)
+    .maybeSingle();
+  if (error) throw error;
+  if (!row) return res.status(404).json({ error: 'Proposal not found' });
+
+  const { error: deleteError } = await supabase.from('fbpg_proposals').delete().eq('id', id);
+  if (deleteError) throw deleteError;
+
+  const files = [row.docx_storage_path, row.pdf_storage_path].filter(Boolean);
+  const receipts = (row.costs || []).map((c) => c.receipt_path).filter(Boolean);
+  if (files.length) {
+    const { error: e } = await supabase.storage.from('proposals').remove(files);
+    if (e) console.error('proposal file cleanup failed (non-fatal):', e);
+  }
+  if (receipts.length) {
+    const { error: e } = await supabase.storage.from('receipts').remove(receipts);
+    if (e) console.error('receipt cleanup failed (non-fatal):', e);
+  }
+  return res.status(200).json({ ok: true });
+}
+
 module.exports = async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
@@ -343,10 +372,15 @@ module.exports = async function handler(req, res) {
     }
   }
 
-  if (req.method !== 'GET' && req.method !== 'PATCH') return res.status(405).json({ error: 'Method not allowed' });
+  if (!['GET', 'PATCH', 'DELETE'].includes(req.method)) return res.status(405).json({ error: 'Method not allowed' });
 
   try {
     const supabase = getSupabaseClient();
+
+    if (req.method === 'DELETE') {
+      if (!id) return res.status(400).json({ error: 'id is required' });
+      return await deleteProposal(res, supabase, String(id));
+    }
 
     if (req.method === 'PATCH') {
       if (!id) return res.status(400).json({ error: 'id is required' });
@@ -376,7 +410,7 @@ module.exports = async function handler(req, res) {
 
     const { data, error } = await supabase
       .from('fbpg_proposals')
-      .select(`id, proposal_num, client_id, client:fbpg_clients(id, name), client_name, client_address, client_phone, client_email, date, total_amount, total_label, status, payment_notes, created_at, payments:fbpg_payments(${PAYMENT_FIELDS}), costs:fbpg_costs(id, amount)`)
+      .select(`id, proposal_num, client_id, client:fbpg_clients(id, name), client_name, client_address, client_phone, client_email, date, total_amount, total_label, status, payment_notes, budget_total, created_at, payments:fbpg_payments(${PAYMENT_FIELDS}), costs:fbpg_costs(id, amount)`)
       .order('created_at', { ascending: false })
       .limit(200);
     if (error) throw error;

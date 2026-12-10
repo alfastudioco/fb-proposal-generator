@@ -43,6 +43,7 @@
       <button type="button" data-tab="client">Client</button>
       <button type="button" data-tab="notes">Notes &amp; Terms</button>
       <button type="button" data-tab="pricing">Pricing &amp; Status</button>
+      <button type="button" data-tab="budget">Budget</button>
       <button type="button" data-tab="import">Import</button>
     </nav>
 
@@ -184,6 +185,31 @@
       </div>
     </section>
 
+    <section class="sidebar-group" data-tab="budget">
+      <div class="sidebar-group-body">
+        <section class="panel">
+          <h2>Whole-job costs</h2>
+          <p class="field-hint">Trades you budget for the whole house (electrical, plumbing, drywall…). Only you see these. They never print on the proposal.</p>
+          <div id="jobBudgetList" class="budget-lines"></div>
+          <div class="budget-add">
+            <button type="button" class="btn-add-small" id="addJobBudgetLine">+ Cost line</button>
+          </div>
+        </section>
+
+        <section class="panel">
+          <h2>Room costs</h2>
+          <p class="field-hint">Costs for one room only. Enter them under "My costs" inside each room.</p>
+          <div id="roomBudgetList" class="room-budget-list"></div>
+        </section>
+
+        <section class="panel">
+          <h2>Job totals</h2>
+          <div id="jobBudgetTotals" class="job-budget"></div>
+          <label class="target-markup-label">Target markup <input type="number" id="targetMarkup" min="0" max="500" step="1"> %</label>
+        </section>
+      </div>
+    </section>
+
     <section class="sidebar-group" data-tab="import">
       <div class="sidebar-group-body">
         <section class="panel">
@@ -208,6 +234,7 @@
         <span class="totals-label">Total Project Investment</span>
         <span class="totals-amount" id="totalsAmount">$0</span>
       </div>
+      <button type="button" id="totalsCostLine" class="totals-cost-line is-hidden" title="Open the Budget tab"></button>
 
       <div class="actions">
         <button type="button" class="btn-preview" id="previewBtn">Preview Proposal</button>
@@ -243,6 +270,16 @@
         <label class="room-price-label">Price<input type="number" class="room-price" placeholder="0"></label>
         <label class="room-price-label">Price Label<input type="text" class="room-price-label-input" placeholder="INVESTMENT"></label>
       </div>
+
+      <details class="budget-box room-budget">
+        <summary><span class="budget-box-title">My costs</span><span class="budget-box-meta">only you see this</span></summary>
+        <div class="budget-lines room-budget-lines"></div>
+        <div class="budget-add">
+          <button type="button" class="btn-add-small add-room-budget-line">+ Cost line</button>
+        </div>
+        <div class="budget-sum room-budget-sum"></div>
+        <button type="button" class="btn-set-price room-budget-set-price"></button>
+      </details>
 
       <details class="ai-disclosure room-ai">
         <summary>&#10024; Generate scope with AI</summary>
@@ -295,6 +332,14 @@
       </div>
     </div>
   </details>
+</template>
+
+<template id="budgetLineTemplate">
+  <div class="budget-line">
+    <input type="text" class="bl-label" placeholder="Trade (e.g. Electrical)">
+    <input type="number" class="bl-amount" placeholder="0" min="0" step="any" inputmode="decimal">
+    <button type="button" class="btn-remove bl-remove" title="Remove line">×</button>
+  </div>
 </template>
 
 <template id="lineItemTemplate">

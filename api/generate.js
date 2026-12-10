@@ -3,6 +3,7 @@ const { requireRole } = require('../lib/auth');
 const { renderProposalHtml } = require('../generator/renderHtml');
 const { validateProposalData } = require('../generator/validate');
 const { applyLineItemTotals } = require('../generator/lineItems');
+const { applyBudgets } = require('../lib/budget');
 const { getSupabaseClient } = require('../lib/supabase');
 const { saveClientForProposal } = require('../lib/clientMatching');
 
@@ -167,6 +168,9 @@ module.exports = async function handler(req, res) {
   if (!valid) return res.status(400).json({ error: 'Invalid proposal data', details: errors });
 
   const data = req.body;
+  // Owner-only cost budgets (lib/budget.js). The renderers ignore them, so
+  // they never reach the client's PDF/Word.
+  const budgetTotal = applyBudgets(data);
   // Payments come from the database only (an existing proposal's), never
   // from the request body.
   delete data.payments;
@@ -255,6 +259,20 @@ module.exports = async function handler(req, res) {
       : await supabase.from('fbpg_proposals').insert(row).select('id').single();
     if (dbError) console.error('proposals insert/update failed (non-fatal):', dbError);
 
+    // Saved separately so a missing job_budget/budget_total column (setup
+    // SQL not run yet) can't stop the proposal itself from saving.
+    let budgetWarning;
+    if (savedRow) {
+      const { error: budgetError } = await supabase
+        .from('fbpg_proposals')
+        .update({ job_budget: data.jobBudget.length ? data.jobBudget : null, budget_total: budgetTotal })
+        .eq('id', savedRow.id);
+      if (budgetError) {
+        console.error('budget save failed (non-fatal):', budgetError);
+        budgetWarning = 'The proposal saved, but the whole-job costs did not. Run the budget setup SQL in Supabase, then save again.';
+      }
+    }
+
     // Only clean up the old files once the new ones are uploaded and the
     // row points at them -- best-effort, must not affect the response.
     if (!dbError && previousPaths) await removeFiles(supabase, previousPaths);
@@ -264,6 +282,7 @@ module.exports = async function handler(req, res) {
       pdfUrl: pdfSigned.data.signedUrl,
       id: savedRow ? savedRow.id : undefined,
       clientId: clientId || undefined,
+      budgetWarning,
     });
   } catch (err) {
     console.error('Storage/DB step failed:', err);

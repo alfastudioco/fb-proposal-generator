@@ -164,3 +164,12 @@ values ('receipts', 'receipts', false)
 on conflict (id) do nothing;
 
 notify pgrst, 'reload schema';
+
+-- Phase 8: cost budgets. What the owner expects a job to cost, entered in
+-- the editor and never printed on the client's PDF/Word. Room-only cost
+-- lines live inside each section in the sections jsonb (section.budget);
+-- whole-house trades go in job_budget. budget_total is every line added
+-- up, so Past Proposals can show budget vs actual without loading sections.
+alter table fbpg_proposals add column if not exists job_budget jsonb;
+alter table fbpg_proposals add column if not exists budget_total numeric;
+notify pgrst, 'reload schema';

@@ -196,6 +196,11 @@ function applyEditPatch(proposal, patch) {
 
   changes.filter((c) => c.op === 'update' && c.section && isValidIndex(c))
     .forEach((c) => { sections[c.index] = editableSection(c.section); });
+  // The owner's cost lines are never shown to the model; carry each room's
+  // over by position before removals shift the indexes.
+  (proposal.sections || []).forEach((s, i) => {
+    if (Array.isArray(s.budget) && s.budget.length && sections[i]) sections[i].budget = s.budget;
+  });
   // Removals by descending index so earlier removals don't shift later ones.
   changes.filter((c) => c.op === 'remove' && isValidIndex(c))
     .map((c) => c.index)
@@ -301,7 +306,8 @@ async function handleEdit(req, res) {
   // Only the fields the edit can touch -- client info, status, and deposit
   // tracking would just be noise in the prompt.
   const { message: _unused, ...editable } = applyEditPatch(proposal, {});
-  const indexedSections = editable.sections.map((s, index) => ({ index, ...s }));
+  // Cost budgets stay out of the prompt (applyEditPatch puts them back).
+  const indexedSections = editable.sections.map(({ budget: _budget, ...s }, index) => ({ index, ...s }));
 
   const prompt = `You are editing an existing residential remodeling proposal for FB Construction. The contractor has \
 described a change they want made. Record ONLY that change -- do not return rooms or fields the instruction doesn't \

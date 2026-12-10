@@ -502,7 +502,16 @@
     const total = Number(proposal.total_amount) || 0;
     const profit = Math.round((total - spent) * 100) / 100;
     const margin = total > 0 ? Math.round((profit / total) * 100) : null;
-    return { costs, spent, total, profit, margin };
+    // budget_total: what the editor's cost budget said the job would cost
+    // (rooms + whole-job lines), saved with the proposal.
+    const budget = Number(proposal.budget_total) > 0 ? Number(proposal.budget_total) : null;
+    const left = budget === null ? null : Math.round((budget - spent) * 100) / 100;
+    return { costs, spent, total, profit, margin, budget, left };
+  }
+
+  // "$22,150 left" / "$3,100 over"
+  function budgetLeftText(left) {
+    return left < 0 ? `${formatCurrency(-left)} over` : `${formatCurrency(left)} left`;
   }
 
   async function costRequest(method, query, payload) {
@@ -519,10 +528,29 @@
   // "$62,400 costs" / "$89,475 profit · 59%" + the button that opens the panel.
   function fillCostsCell(td, proposal, tr) {
     td.innerHTML = '';
-    const { costs, spent, profit, margin } = costTotals(proposal);
+    const { costs, spent, profit, margin, budget, left } = costTotals(proposal);
     const summary = document.createElement('div');
     summary.className = 'payments-cell-summary';
-    if (!costs.length) {
+    if (budget !== null) {
+      const spentEl = document.createElement('span');
+      spentEl.className = 'costs-cell-spent' + (left < 0 ? ' is-loss' : '');
+      spentEl.textContent = costs.length ? `${formatCurrency(spent)} of ${formatCurrency(budget)} budget` : `Budget ${formatCurrency(budget)}`;
+      const bar = document.createElement('div');
+      bar.className = 'budget-bar' + (left < 0 ? ' is-over' : '');
+      const fill = document.createElement('span');
+      fill.style.width = `${Math.min(100, Math.round((spent / budget) * 100))}%`;
+      bar.appendChild(fill);
+      const leftEl = document.createElement('span');
+      leftEl.className = 'costs-cell-profit' + (left < 0 ? ' is-loss' : '');
+      leftEl.textContent = costs.length ? budgetLeftText(left) : 'nothing spent yet';
+      summary.append(spentEl, bar, leftEl);
+      if (costs.length) {
+        const profitEl = document.createElement('span');
+        profitEl.className = 'costs-cell-profit' + (profit < 0 ? ' is-loss' : '');
+        profitEl.textContent = `${formatCurrency(Math.abs(profit))} ${profit < 0 ? 'loss' : 'profit'} so far`;
+        summary.appendChild(profitEl);
+      }
+    } else if (!costs.length) {
       const none = document.createElement('span');
       none.className = 'payments-none';
       none.textContent = 'No costs';
@@ -543,6 +571,33 @@
     btn.textContent = costs.length ? 'Costs' : '+ Cost';
     btn.addEventListener('click', () => toggleCostsPanel(proposal, tr));
     td.appendChild(btn);
+  }
+
+  // Budget (from the editor) next to what's actually been logged.
+  function budgetVsActualTable({ total, spent, budget, left }) {
+    const table = document.createElement('table');
+    table.className = 'budget-vs-actual';
+    const budgetProfit = Math.round((total - budget) * 100) / 100;
+    const actualProfit = Math.round((total - spent) * 100) / 100;
+    const money = (n) => (n < 0 ? `−${formatCurrency(-n)}` : formatCurrency(n));
+    const rows = [
+      ['', 'Budget', 'Actual so far', 'Difference'],
+      ['Costs', formatCurrency(budget), formatCurrency(spent), budgetLeftText(left)],
+      ['Profit', money(budgetProfit), money(actualProfit), ''],
+      // No "actual" markup: until the job is done it would just look huge.
+      ['Markup', `${Math.round((budgetProfit / budget) * 100)}%`, '', ''],
+    ];
+    rows.forEach((cells, r) => {
+      const tr = document.createElement('tr');
+      cells.forEach((text) => {
+        const cell = document.createElement(r === 0 ? 'th' : 'td');
+        cell.textContent = text;
+        tr.appendChild(cell);
+      });
+      table.appendChild(tr);
+    });
+    table.rows[1].cells[3].className = left < 0 ? 'is-over' : 'is-under';
+    return table;
   }
 
   function buildCostsCell(proposal, tr) {
@@ -775,7 +830,7 @@
     }
 
     function renderPanel() {
-      const { costs, spent, total, profit, margin } = costTotals(proposal);
+      const { costs, spent, total, profit, margin, budget, left } = costTotals(proposal);
       panel.innerHTML = '';
 
       const sums = document.createElement('div');
@@ -787,6 +842,8 @@
         totalsBox('Margin', margin === null ? '—' : `${margin}%`),
       );
       panel.appendChild(sums);
+
+      if (budget !== null) panel.appendChild(budgetVsActualTable({ total, spent, budget, left }));
 
       if (loadError) {
         const err = document.createElement('div');
@@ -1230,9 +1287,44 @@
         label: 'Share PDF',
       }));
     }
+    const deleteBtn = document.createElement('button');
+    deleteBtn.type = 'button';
+    deleteBtn.className = 'btn-file btn-delete-proposal';
+    deleteBtn.textContent = 'Delete';
+    deleteBtn.addEventListener('click', () => deleteProposal(proposal, deleteBtn));
+    filesCell.appendChild(deleteBtn);
     tr.appendChild(filesCell);
 
     return tr;
+  }
+
+  function plural(n, word) {
+    return `${n} ${word}${n === 1 ? '' : 's'}`;
+  }
+
+  async function deleteProposal(proposal, btn) {
+    const name = (proposal.client && proposal.client.name) || proposal.client_name || 'this client';
+    const payments = (proposal.payments || []).length;
+    const costs = (proposal.costs || []).length;
+    const ok = confirm(
+      `Delete proposal #${proposal.proposal_num} for ${name}?\n\n`
+      + `This also deletes its PDF and Word files, ${plural(payments, 'payment')} and ${plural(costs, 'cost')}. `
+      + 'Any link you sent the client stops working.\n\nThis can\'t be undone.',
+    );
+    if (!ok) return;
+    btn.disabled = true;
+    btn.textContent = 'Deleting…';
+    try {
+      const res = await fetch(`/api/proposals?id=${encodeURIComponent(proposal.id)}`, { method: 'DELETE' });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.details || body.error || 'Delete failed');
+      proposals = proposals.filter((p) => p.id !== proposal.id);
+      render();
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = 'Delete';
+      alert(`Could not delete: ${err.message}`);
+    }
   }
 
   async function loadStatusOptions() {

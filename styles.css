@@ -1619,3 +1619,57 @@ button.btn-new { border: none; font-family: inherit; cursor: pointer; }
   .history-table .history-costs { grid-column: 1 / -1; display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; white-space: normal; }
   .history-table .history-costs::before { flex-basis: 100%; }
 }
+
+/* ---- Cost budgets (app.js "Cost budgets"): owner-only, never printed ---- */
+.budget-box { margin: 10px 0 12px; border: 1px solid var(--border); border-radius: 6px; background: #fafbfc; }
+.budget-box > summary { cursor: pointer; list-style: none; display: flex; justify-content: space-between; align-items: baseline; padding: 7px 10px; font-size: 12px; font-weight: bold; color: var(--navy); }
+.budget-box > summary::-webkit-details-marker { display: none; }
+.budget-box > summary .budget-box-title::before { content: '\25B8  '; }
+.budget-box[open] > summary .budget-box-title::before { content: '\25BE  '; }
+.budget-box-meta { font-size: 10px; font-weight: normal; color: var(--lgray); }
+.room-budget .budget-lines { padding: 0 10px; }
+.budget-line { display: grid; grid-template-columns: 1fr 100px 22px; gap: 4px; align-items: center; margin-bottom: 5px; }
+.budget-line input { width: 100%; min-width: 0; padding: 6px 7px; font-size: 12px; font-family: inherit; border: 1px solid var(--border); border-radius: 4px; background: #fff; }
+.budget-line .bl-amount { text-align: right; }
+.budget-add { padding: 2px 0 6px; }
+.room-budget .budget-add { padding: 2px 10px 8px; }
+.budget-add .btn-add-small { margin-left: 0; }
+.budget-sum { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 8px 10px; border-top: 1px solid var(--border); font-size: 12px; color: var(--gray); }
+.budget-sum b { color: #1a1a1a; }
+.budget-sum-empty { color: var(--lgray); font-style: italic; }
+.btn-set-price { margin: 0 10px 10px; padding: 6px 10px; font-size: 12px; font-weight: bold; color: var(--navy); background: #fff; border: 1px solid var(--navy); border-radius: 4px; cursor: pointer; }
+.btn-set-price:hover { background: var(--navy-lite); }
+.btn-set-price[hidden] { display: none; }
+.warn { color: #B3261E; font-weight: bold; }
+.good { color: #1E6B34; font-weight: bold; }
+.cost-badge { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 9px; font-size: 10px; background: #EEF1F5; color: var(--gray); }
+.cost-badge.is-ok { background: #E6F4EA; color: #1E6B34; }
+.cost-badge.is-low { background: #FDECEA; color: #B3261E; }
+.room-budget-row { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; font-size: 12px; border-bottom: 1px dashed var(--border); }
+.room-budget-row.is-empty { color: var(--lgray); border-bottom: 0; }
+.job-budget-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; text-align: center; padding: 10px 6px; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
+.job-budget-grid .k { font-size: 10px; color: var(--lgray); text-transform: uppercase; letter-spacing: 0.5px; }
+.job-budget-grid .v { font-size: 15px; font-weight: bold; margin-top: 2px; }
+.job-budget-note { font-size: 12px; color: var(--gray); margin-top: 6px; }
+.target-markup-label { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 12px; }
+.target-markup-label input { width: 64px; }
+.totals-cost-line { display: block; width: 100%; margin-top: 4px; padding: 2px 4px; border: 0; background: none; text-align: right; font-size: 12px; color: var(--gray); cursor: pointer; }
+.totals-cost-line:hover { color: var(--navy); text-decoration: underline; }
+.totals-cost-line.is-hidden { display: none; }
+@media (max-width: 900px) {
+  .budget-line { grid-template-columns: 1fr 96px 30px; }
+  .budget-line input { padding: 9px 8px; font-size: 16px; }
+}
+
+/* Past Proposals: budget vs actual (proposals.js) and Delete */
+.budget-bar { display: block; width: 100%; max-width: 160px; height: 5px; margin: 3px 0; background: #EEF1F5; border-radius: 3px; overflow: hidden; }
+.budget-bar span { display: block; height: 100%; background: var(--navy); }
+.budget-bar.is-over span { background: #B3261E; }
+.budget-vs-actual { width: 100%; max-width: 560px; margin: 4px 0 12px; border-collapse: collapse; font-size: 13px; border: 1px solid var(--border); }
+.budget-vs-actual th { background: var(--navy-lite); color: var(--navy); font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; padding: 6px 10px; text-align: right; }
+.budget-vs-actual td { padding: 6px 10px; text-align: right; border-top: 1px solid var(--border); }
+.budget-vs-actual th:first-child, .budget-vs-actual td:first-child { text-align: left; }
+.budget-vs-actual .is-over { color: #B3261E; font-weight: bold; }
+.budget-vs-actual .is-under { color: #1E6B34; font-weight: bold; }
+.btn-file.btn-delete-proposal { color: #B3261E; border-color: #E8B4AE; }
+.btn-file.btn-delete-proposal:hover { background: #FDECEA; }
