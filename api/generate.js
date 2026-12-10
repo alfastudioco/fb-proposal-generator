@@ -6,6 +6,7 @@ const { applyLineItemTotals } = require('../generator/lineItems');
 const { applyBudgets } = require('../lib/budget');
 const { getSupabaseClient } = require('../lib/supabase');
 const { saveClientForProposal } = require('../lib/clientMatching');
+const { approvalForData } = require('../lib/review');
 
 const SIGNED_URL_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
 
@@ -115,6 +116,47 @@ async function removeFiles(supabase, paths) {
   if (error) console.error('old file cleanup failed (non-fatal):', error);
 }
 
+// The client's review-link signature (lib/review.js), when the proposal
+// still matches what they signed. Returns true when it was signed but has
+// since been changed. A lookup failure just prints the blank line.
+async function attachApproval(supabase, id, data) {
+  try {
+    const { approval, dropped } = await approvalForData(supabase, id, data);
+    data.approval = approval || undefined;
+    return dropped;
+  } catch (err) {
+    console.error('approval lookup failed (non-fatal):', err);
+    return false;
+  }
+}
+
+// Remakes a saved proposal's Word/PDF from the stored row. Also called by
+// api/proposal-link.js right after a client signs. Throws on failure;
+// returns { invalid } when the stored proposal doesn't validate.
+async function regenerateFiles(supabase, id) {
+  const { data: row, error } = await supabase.from('fbpg_proposals').select('*').eq('id', id).single();
+  if (error) throw error;
+  const data = rowToProposalData(row);
+  applyLineItemTotals(data);
+  const { valid, errors } = validateProposalData(data);
+  if (!valid) return { invalid: errors };
+  data.payments = await loadPayments(supabase, id);
+  await attachApproval(supabase, id, data);
+
+  const [docxBuffer, pdfBuffer] = await Promise.all([buildProposal(data), renderPdf(data)]);
+  const { docxPath, pdfPath } = await uploadFiles(supabase, data.proposalNum, docxBuffer, pdfBuffer);
+  const { error: updateError } = await supabase
+    .from('fbpg_proposals')
+    .update({ docx_storage_path: docxPath, pdf_storage_path: pdfPath })
+    .eq('id', id);
+  if (updateError) {
+    await removeFiles(supabase, { docx_storage_path: docxPath, pdf_storage_path: pdfPath });
+    throw updateError;
+  }
+  await removeFiles(supabase, row);
+  return { ok: true };
+}
+
 // POST ?regenerate=<id>: remakes a saved proposal's Word/PDF from what's
 // stored (plus its current payments) without changing anything else on
 // the row -- called by Past Proposals after a payment is recorded, edited
@@ -123,26 +165,8 @@ async function removeFiles(supabase, paths) {
 // and time limits (vercel.json).
 async function handleRegenerate(req, res, id) {
   try {
-    const supabase = getSupabaseClient();
-    const { data: row, error } = await supabase.from('fbpg_proposals').select('*').eq('id', id).single();
-    if (error) throw error;
-    const data = rowToProposalData(row);
-    applyLineItemTotals(data);
-    const { valid, errors } = validateProposalData(data);
-    if (!valid) return res.status(400).json({ error: 'Saved proposal is not valid', details: errors });
-    data.payments = await loadPayments(supabase, id);
-
-    const [docxBuffer, pdfBuffer] = await Promise.all([buildProposal(data), renderPdf(data)]);
-    const { docxPath, pdfPath } = await uploadFiles(supabase, data.proposalNum, docxBuffer, pdfBuffer);
-    const { error: updateError } = await supabase
-      .from('fbpg_proposals')
-      .update({ docx_storage_path: docxPath, pdf_storage_path: pdfPath })
-      .eq('id', id);
-    if (updateError) {
-      await removeFiles(supabase, { docx_storage_path: docxPath, pdf_storage_path: pdfPath });
-      throw updateError;
-    }
-    await removeFiles(supabase, row);
+    const result = await regenerateFiles(getSupabaseClient(), id);
+    if (result.invalid) return res.status(400).json({ error: 'Saved proposal is not valid', details: result.invalid });
     return res.status(200).json({ ok: true, id });
   } catch (err) {
     console.error('Regenerate failed:', err);
@@ -174,12 +198,16 @@ module.exports = async function handler(req, res) {
   // Payments come from the database only (an existing proposal's), never
   // from the request body.
   delete data.payments;
+  let approvalDropped = false;
   if (data.id) {
     try {
       data.payments = await loadPayments(getSupabaseClient(), data.id);
     } catch (err) {
       console.error('payment lookup failed (non-fatal):', err);
     }
+    approvalDropped = await attachApproval(getSupabaseClient(), data.id, data);
+    // Still exactly what the client signed: keep it Sold.
+    if (data.approval && (!data.status || data.status === 'Sent')) data.status = 'Sold';
   }
 
   let docxBuffer;
@@ -283,9 +311,14 @@ module.exports = async function handler(req, res) {
       id: savedRow ? savedRow.id : undefined,
       clientId: clientId || undefined,
       budgetWarning,
+      approvalDropped: approvalDropped || undefined,
     });
   } catch (err) {
     console.error('Storage/DB step failed:', err);
     return res.status(502).json({ error: 'Files were generated but could not be stored', details: err.message });
   }
 };
+
+module.exports.regenerateFiles = regenerateFiles;
+module.exports.rowToProposalData = rowToProposalData;
+module.exports.loadPayments = loadPayments;

@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const { getSupabaseClient } = require('../lib/supabase');
 const { requireRole } = require('../lib/auth');
 const { budgetByTrade, tradeNamesFor } = require('../lib/budget');
+const review = require('../lib/review');
 
 // Lists past proposals (most recent first) for the history page. Does NOT
 // return signed URLs -- those are generated on demand, per-file, by
@@ -332,6 +333,48 @@ async function handleReceiptUpload(req, res, supabase) {
   return res.status(200).json({ path: data.path, signedUrl: data.signedUrl });
 }
 
+// ?resource=review -- the client review link (lib/review.js), owner side:
+//   GET  ?resource=review&proposalId=<uuid>          { links, comments }
+//   POST ?resource=review { proposalId, action: 'link' }      latest link, or a new one
+//   POST ?resource=review { proposalId, action: 'new-link' }  always a new one (after changes)
+//   POST ?resource=review { proposalId, action: 'reply', text }
+// Each returns { links, comments }; links newest first.
+async function reviewState(supabase, proposalId) {
+  const [links, comments] = await Promise.all([review.listLinks(supabase, proposalId), review.listComments(supabase, proposalId)]);
+  return {
+    links: links.map(({ snapshot: _snapshot, ...l }) => l),
+    comments,
+  };
+}
+
+async function handleReview(req, res, supabase) {
+  const proposalId = String((req.method === 'GET' ? req.query.proposalId : (req.body || {}).proposalId) || '');
+  if (!proposalId) return res.status(400).json({ error: 'proposalId is required' });
+  const { data: proposal, error } = await supabase.from('fbpg_proposals').select('id').eq('id', proposalId).maybeSingle();
+  if (error) throw error;
+  if (!proposal) return res.status(404).json({ error: 'Proposal not found' });
+
+  if (req.method === 'GET') return res.status(200).json(await reviewState(supabase, proposalId));
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+
+  const { action, text } = req.body || {};
+  if (action === 'link' || action === 'new-link') {
+    const links = await review.listLinks(supabase, proposalId);
+    if (action === 'new-link' || !links.length) {
+      const { error: insertError } = await supabase.from('fbpg_review_links').insert({ token: review.newToken(), proposal_id: proposalId });
+      if (insertError) throw insertError;
+    }
+  } else if (action === 'reply') {
+    const body = String(text || '').trim().slice(0, 2000);
+    if (!body) return res.status(400).json({ error: 'Type a reply first' });
+    const { error: insertError } = await supabase.from('fbpg_review_comments').insert({ proposal_id: proposalId, from_client: false, body });
+    if (insertError) throw insertError;
+  } else {
+    return res.status(400).json({ error: 'Unknown action' });
+  }
+  return res.status(200).json(await reviewState(supabase, proposalId));
+}
+
 const STAFF_RESOURCES = {
   costs: handleCosts,
   jobs: handleJobs,
@@ -399,6 +442,15 @@ module.exports = async function handler(req, res) {
     }
   }
 
+  if (resource === 'review') {
+    try {
+      return await handleReview(req, res, getSupabaseClient());
+    } catch (err) {
+      console.error('Review link request failed:', err);
+      return res.status(500).json({ error: 'Could not load the review link', details: err.message });
+    }
+  }
+
   if (!['GET', 'PATCH', 'DELETE'].includes(req.method)) return res.status(405).json({ error: 'Method not allowed' });
 
   try {
@@ -437,7 +489,7 @@ module.exports = async function handler(req, res) {
 
     const { data, error } = await supabase
       .from('fbpg_proposals')
-      .select(`id, proposal_num, client_id, client:fbpg_clients(id, name), client_name, client_address, client_phone, client_email, date, total_amount, total_label, status, payment_notes, budget_total, created_at, payments:fbpg_payments(${PAYMENT_FIELDS}), costs:fbpg_costs(id, amount)`)
+      .select(`id, proposal_num, client_id, client:fbpg_clients(id, name), client_name, client_address, client_phone, client_email, date, total_amount, total_label, status, payment_notes, budget_total, created_at, payments:fbpg_payments(${PAYMENT_FIELDS}), costs:fbpg_costs(id, amount), review_links:fbpg_review_links(token, created_at, last_viewed_at, approved_at, signer_name), review_comments:fbpg_review_comments(id, from_client, created_at)`)
       .order('created_at', { ascending: false })
       .limit(200);
     if (error) throw error;

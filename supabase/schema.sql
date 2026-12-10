@@ -178,3 +178,33 @@ notify pgrst, 'reload schema';
 -- matched by name to the proposal's budget lines; blank = not assigned).
 alter table fbpg_costs add column if not exists trade text;
 notify pgrst, 'reload schema';
+
+-- Phase 10: client review links (/review/<token>, lib/review.js). No
+-- sign-in for the client; the random token is the key. Approval lives on
+-- the link with a snapshot of exactly what was signed.
+create table if not exists fbpg_review_links (
+  token text primary key,
+  proposal_id uuid not null references fbpg_proposals(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  last_viewed_at timestamptz,
+  approved_at timestamptz,
+  signer_name text,
+  signature text,
+  snapshot jsonb,
+  approved_total numeric,
+  signer_ip text
+);
+create index if not exists fbpg_review_links_proposal_id_idx on fbpg_review_links(proposal_id);
+alter table fbpg_review_links enable row level security;
+
+create table if not exists fbpg_review_comments (
+  id uuid primary key default gen_random_uuid(),
+  proposal_id uuid not null references fbpg_proposals(id) on delete cascade,
+  from_client boolean not null default true,
+  name text,
+  body text not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists fbpg_review_comments_proposal_id_idx on fbpg_review_comments(proposal_id);
+alter table fbpg_review_comments enable row level security;
+notify pgrst, 'reload schema';

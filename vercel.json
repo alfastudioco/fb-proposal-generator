@@ -19,6 +19,18 @@
     "api/blueprint-upload-url.js": {
       "maxDuration": 30
     },
-    "api/generate-budget-from-blueprints.js": { "maxDuration": 60 }
-  }
+    "api/generate-budget-from-blueprints.js": {
+      "maxDuration": 60
+    },
+    "api/proposal-link.js": {
+      "maxDuration": 60,
+      "memory": 1024
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/review/:token",
+      "destination": "/review.html"
+    }
+  ]
 }

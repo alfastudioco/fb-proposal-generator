@@ -374,10 +374,29 @@ function renderEditableStyles() {
   `;
 }
 
+// The client's finger-drawn signature from the review link (lib/review.js),
+// or the blank line to sign by hand. Only a PNG data URL is ever printed.
+function formatSignedAt(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('en-US', { timeZone: 'America/Chicago', month: 'long', day: 'numeric', year: 'numeric' });
+}
+
+function renderClientSignature(approval) {
+  const sig = approval && typeof approval.signature === 'string' && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(approval.signature)
+    ? approval.signature : '';
+  if (!sig) {
+    return `<div class="signature-line"></div>
+        <div class="signature-caption">CLIENT ACCEPTANCE &amp; DATE</div>`;
+  }
+  return `<div class="signature-line is-signed"><img class="signature-img" src="${sig}" alt="Client signature"></div>
+        <div class="signature-caption">CLIENT ACCEPTANCE — ${esc(String(approval.name || '').toUpperCase())}, ${esc(formatSignedAt(approval.signedAt).toUpperCase())}</div>`;
+}
+
 function renderProposalHtml(data, { editable = false } = {}) {
   const {
     client, sections = [], clientSupplied = [], notes = '', totalLabel = '', totalAmount, investmentNote,
-    proposalNum, date, updated, paymentTerms, expirationDate, termsAndConditions, payments,
+    proposalNum, date, updated, paymentTerms, expirationDate, termsAndConditions, payments, approval,
   } = data;
 
   return `<!doctype html>
@@ -504,6 +523,8 @@ function renderProposalHtml(data, { editable = false } = {}) {
   .signature-table { margin-top: 32px; }
   .signature-cell { width: 47%; }
   .signature-line { border-bottom: 1pt solid ${LGRAY}; height: 30px; }
+  .signature-line.is-signed { height: 48px; position: relative; }
+  .signature-img { position: absolute; left: 0; bottom: 2px; height: 46px; max-width: 100%; }
   .signature-caption { color: ${LGRAY}; font-size: 8pt; letter-spacing: 0.5px; margin-top: 5px; }
 
   ${editable ? renderEditableStyles() : ''}
@@ -610,8 +631,7 @@ function renderProposalHtml(data, { editable = false } = {}) {
       </td>
       <td style="width: 6%;"></td>
       <td class="signature-cell">
-        <div class="signature-line"></div>
-        <div class="signature-caption">CLIENT ACCEPTANCE &amp; DATE</div>
+        ${renderClientSignature(approval)}
       </td>
     </tr>
   </table>

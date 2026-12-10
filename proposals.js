@@ -1307,6 +1307,234 @@
     search();
   }
 
+  // ---- Client review link (review.html; api/proposals.js ?resource=review)
+  function reviewUrl(token) {
+    return `${location.origin}/review/${token}`;
+  }
+
+  function formatWhen(iso) {
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  }
+
+  // Client comments since the owner last replied.
+  function unansweredCount(comments) {
+    let n = 0;
+    [...(comments || [])].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
+      .forEach((c) => { n = c.from_client ? n + 1 : 0; });
+    return n;
+  }
+
+  function paintReviewBtn(btn, proposal) {
+    const links = proposal.review_links || [];
+    const signed = links.some((l) => l.approved_at);
+    const waiting = unansweredCount(proposal.review_comments);
+    btn.classList.toggle('is-signed', signed);
+    btn.classList.toggle('has-comments', waiting > 0);
+    if (signed) btn.textContent = waiting ? `Signed ✓ · ${waiting} new` : 'Signed ✓';
+    else if (waiting) btn.textContent = `Review · ${waiting} new`;
+    else btn.textContent = 'Review link';
+  }
+
+  async function reviewRequest(method, payload, proposalId) {
+    const url = method === 'GET'
+      ? `/api/proposals?resource=review&proposalId=${encodeURIComponent(proposalId)}`
+      : '/api/proposals?resource=review';
+    const res = await fetch(url, {
+      method,
+      headers: method === 'GET' ? undefined : { 'Content-Type': 'application/json' },
+      body: method === 'GET' ? undefined : JSON.stringify({ proposalId, ...payload }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.details || body.error || 'Request failed');
+    return body;
+  }
+
+  function toggleReviewPanel(proposal, tr, btn) {
+    const existing = tr.nextElementSibling;
+    if (existing && existing.classList.contains('review-row')) {
+      existing.remove();
+      return;
+    }
+    closeOpenDepositEditors();
+
+    const panelRow = document.createElement('tr');
+    panelRow.className = 'deposit-edit-row review-row';
+    const td = document.createElement('td');
+    td.colSpan = HISTORY_COLUMN_COUNT;
+    const panel = document.createElement('div');
+    panel.className = 'payments-panel review-panel';
+    td.appendChild(panel);
+    panelRow.appendChild(td);
+    tr.after(panelRow);
+
+    let state = null;
+    let busy = false;
+    let note = '';
+    let noteIsError = false;
+
+    function keep(body) {
+      state = body;
+      proposal.review_links = body.links.map(({ signature: _s, ...l }) => l);
+      proposal.review_comments = body.comments.map((c) => ({ id: c.id, from_client: c.from_client, created_at: c.created_at }));
+      paintReviewBtn(btn, proposal);
+    }
+
+    async function run(method, payload, okNote) {
+      if (busy) return;
+      busy = true;
+      note = 'Working…';
+      noteIsError = false;
+      paint();
+      try {
+        keep(await reviewRequest(method, payload, proposal.id));
+        note = okNote || '';
+      } catch (err) {
+        note = err.message;
+        noteIsError = true;
+      } finally {
+        busy = false;
+        paint();
+      }
+    }
+
+    function el(tag, cls, text) {
+      const e = document.createElement(tag);
+      if (cls) e.className = cls;
+      if (text !== undefined) e.textContent = text;
+      return e;
+    }
+
+    async function copy(text) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function paint() {
+      panel.innerHTML = '';
+      const head = el('div', 'review-head');
+      head.appendChild(el('strong', '', 'Client review link'));
+      head.appendChild(el('span', 'review-help', 'The client can read the proposal, comment, and sign to approve. No sign-in needed.'));
+      panel.appendChild(head);
+
+      if (!state) {
+        panel.appendChild(el('div', 'review-note', note || 'Loading…'));
+        return;
+      }
+
+      const latest = state.links[0];
+      if (!latest) {
+        const make = el('button', 'btn-record-payment', 'Create review link');
+        make.type = 'button';
+        make.disabled = busy;
+        make.addEventListener('click', () => run('POST', { action: 'link' }, 'Link created — copy it and text or email it to the client.'));
+        panel.appendChild(make);
+      } else {
+        const url = reviewUrl(latest.token);
+        const linkRow = el('div', 'review-link-row');
+        const input = el('input', 'review-link-input');
+        input.readOnly = true;
+        input.value = url;
+        input.addEventListener('focus', () => input.select());
+        const copyBtn = el('button', 'btn-record-payment', 'Copy link');
+        copyBtn.type = 'button';
+        copyBtn.addEventListener('click', async () => {
+          if (await copy(url)) { copyBtn.textContent = 'Copied ✓'; setTimeout(() => { copyBtn.textContent = 'Copy link'; }, 1800); }
+          else { input.focus(); input.select(); }
+        });
+        linkRow.appendChild(input);
+        linkRow.appendChild(copyBtn);
+        if (navigator.share && window.matchMedia('(max-width: 900px)').matches) {
+          const shareBtn = el('button', 'btn-file', 'Send…');
+          shareBtn.type = 'button';
+          const name = (proposal.client && proposal.client.name) || proposal.client_name || '';
+          shareBtn.addEventListener('click', () => navigator.share({
+            title: `FB Construction proposal #${proposal.proposal_num}`,
+            text: `Hi${name ? ` ${name.split(' ')[0]}` : ''}, here is your proposal from FB Construction. You can review it, ask questions, and approve it here:`,
+            url,
+          }).catch(() => {}));
+          linkRow.appendChild(shareBtn);
+        }
+        const open = el('a', 'btn-file', 'Open');
+        open.href = url;
+        open.target = '_blank';
+        open.rel = 'noopener';
+        linkRow.appendChild(open);
+        panel.appendChild(linkRow);
+
+        panel.appendChild(el('div', 'review-seen', latest.last_viewed_at
+          ? `Client last opened it ${formatWhen(latest.last_viewed_at)}`
+          : 'The client hasn\'t opened this link yet.'));
+
+        const signed = state.links.find((l) => l.approved_at);
+        if (signed) {
+          const box = el('div', 'review-signed');
+          box.appendChild(el('div', 'review-signed-title',
+            `✓ Signed by ${signed.signer_name} on ${formatWhen(signed.approved_at)}${signed.approved_total ? ` · ${formatCurrency(signed.approved_total)}` : ''}`));
+          if (signed.signature) {
+            const img = el('img', 'review-signature');
+            img.src = signed.signature;
+            img.alt = `Signature of ${signed.signer_name}`;
+            box.appendChild(img);
+          }
+          if (signed !== latest) box.appendChild(el('div', 'review-help', 'You\'ve made a newer link since; the link above is the new one.'));
+          if (latest.approved_at) {
+            const again = el('button', 'link-btn', 'Changed the proposal? Make a new link to sign again');
+            again.type = 'button';
+            again.disabled = busy;
+            again.addEventListener('click', () => {
+              if (!confirm('Make a new link for the changed proposal?\n\nThe client signs again on the new link. The old link keeps showing what they already signed.')) return;
+              run('POST', { action: 'new-link' }, 'New link made — send it to the client.');
+            });
+            box.appendChild(again);
+          }
+          panel.appendChild(box);
+        }
+      }
+
+      // Comment thread
+      const thread = el('div', 'review-thread');
+      thread.appendChild(el('strong', '', 'Comments'));
+      if (!state.comments.length) thread.appendChild(el('div', 'review-help', 'No comments yet.'));
+      state.comments.forEach((c) => {
+        const item = el('div', `review-comment${c.from_client ? '' : ' is-mine'}`);
+        const meta = el('div', 'review-comment-meta', `${c.from_client ? (c.name || 'Client') : 'You'} · ${formatWhen(c.created_at)}`);
+        item.appendChild(meta);
+        item.appendChild(el('div', 'review-comment-text', c.body));
+        thread.appendChild(item);
+      });
+      const form = el('form', 'review-reply');
+      form.noValidate = true;
+      const ta = el('textarea', 'review-reply-text');
+      ta.placeholder = 'Reply to the client (shows on their page)';
+      ta.maxLength = 2000;
+      const send = el('button', 'btn-record-payment', 'Send reply');
+      send.type = 'submit';
+      send.disabled = busy;
+      form.appendChild(ta);
+      form.appendChild(send);
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const text = ta.value.trim();
+        if (!text) return;
+        run('POST', { action: 'reply', text }, 'Reply posted. The client sees it next time they open the link — text them if it\'s urgent.');
+      });
+      thread.appendChild(form);
+      panel.appendChild(thread);
+
+      if (note) panel.appendChild(el('div', `review-note${noteIsError ? ' is-error' : ''}`, note));
+    }
+
+    paint();
+    reviewRequest('GET', null, proposal.id)
+      .then((body) => { keep(body); paint(); })
+      .catch((err) => { note = `Could not load: ${err.message}`; noteIsError = true; paint(); });
+  }
+
   function renderRow(proposal) {
     const tr = document.createElement('tr');
 
@@ -1370,6 +1598,12 @@
         label: 'Share PDF',
       }));
     }
+    const reviewBtn = document.createElement('button');
+    reviewBtn.type = 'button';
+    reviewBtn.className = 'btn-file btn-review';
+    paintReviewBtn(reviewBtn, proposal);
+    reviewBtn.addEventListener('click', () => toggleReviewPanel(proposal, tr, reviewBtn));
+    filesCell.appendChild(reviewBtn);
     const deleteBtn = document.createElement('button');
     deleteBtn.type = 'button';
     deleteBtn.className = 'btn-file btn-delete-proposal';

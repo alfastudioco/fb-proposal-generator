@@ -2270,6 +2270,15 @@
         previewFrame.srcdoc = `<p style="font-family:Arial;color:#b3261e;padding:24px;">${(body.details || []).join('<br>') || body.error}</p>`;
         return;
       }
+      // Replacing srcdoc reloads the frame at the top; put it back where the
+      // user was (e.g. after clicking "+ Add item" near the bottom).
+      let scrollY = 0;
+      try { scrollY = previewFrame.contentWindow.scrollY || 0; } catch (_) { /* not loaded yet */ }
+      if (scrollY) {
+        previewFrame.addEventListener('load', () => {
+          try { previewFrame.contentWindow.scrollTo(0, scrollY); } catch (_) { /* ignore */ }
+        }, { once: true });
+      }
       previewFrame.srcdoc = body.html;
     } catch (err) {
       previewFrame.srcdoc = `<p style="font-family:Arial;color:#b3261e;padding:24px;">Preview failed: ${err.message}</p>`;
@@ -2337,8 +2346,11 @@
         if (asNewVersion) el('proposalNum').value = state.savedProposalNum;
         return;
       }
-      generateStatus.textContent = body.budgetWarning || 'Done.';
-      if (body.budgetWarning) generateStatus.className = 'generate-status error';
+      const signedNote = body.approvalDropped
+        ? 'Saved. The client had signed the earlier version, so their signature is off the PDF now — send them a new review link from Past Proposals to sign the changes.'
+        : '';
+      generateStatus.textContent = body.budgetWarning || signedNote || 'Done.';
+      if (body.budgetWarning || signedNote) generateStatus.className = 'generate-status error';
       // The server saved/linked the client -- keep the link so the next
       // Generate updates that same record.
       if (body.clientId) setClientLink(body.clientId, data.client.name);
