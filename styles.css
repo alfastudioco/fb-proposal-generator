@@ -24,7 +24,7 @@ body {
 }
 
 .sidebar {
-  width: 440px;
+  width: var(--sidebar-w, 440px);
   flex-shrink: 0;
   overflow-y: auto;
   background: #fff;
@@ -1738,3 +1738,16 @@ button.btn-new { border: none; font-family: inherit; cursor: pointer; }
 .pricing-line input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 .pricing-line input[type="number"]::-webkit-inner-spin-button, .pricing-line input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .pricing-head span { white-space: nowrap; }
+
+/* Drag handle between the editing column and the preview (app.js) */
+.pane-divider { flex-shrink: 0; width: 10px; margin: 0 -5px; position: relative; z-index: 5; cursor: col-resize; touch-action: none; }
+.pane-divider::before { content: ''; position: absolute; top: 0; bottom: 0; left: 4px; width: 2px; background: transparent; transition: background 0.15s; }
+.pane-divider::after { content: ''; position: absolute; top: 50%; left: 2px; width: 6px; height: 44px; margin-top: -22px; border-radius: 3px; background: #c3cad6; }
+.pane-divider:hover::before, .pane-divider:focus-visible::before, .app.is-resizing .pane-divider::before { background: var(--orange); }
+.pane-divider:hover::after, .app.is-resizing .pane-divider::after { background: var(--orange); }
+.pane-divider:focus { outline: none; }
+.app.is-resizing { cursor: col-resize; user-select: none; }
+.app.is-resizing iframe { pointer-events: none; }
+@media (max-width: 900px) {
+  .pane-divider { display: none; }
+}

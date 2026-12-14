@@ -2688,6 +2688,77 @@
   mobileToggleButtons.forEach((btn) => btn.addEventListener('click', () => setMobileView(btn.dataset.view)));
   el('previewBtn').addEventListener('click', () => { if (mobileQuery.matches) setMobileView('preview'); });
   window.addEventListener('resize', fitPreviewToScreen);
+
+  // ---- Drag the divider to resize the editing column (desktop) -------------
+  // Width is remembered on this device; double-click the divider to reset.
+  const SIDEBAR_WIDTH_KEY = 'fbpg_sidebar_width';
+  const DEFAULT_SIDEBAR_WIDTH = 440;
+  const MIN_SIDEBAR_WIDTH = 320;
+  const MIN_PREVIEW_WIDTH = 360;
+  const paneDivider = el('paneDivider');
+
+  function clampSidebarWidth(w) {
+    const max = Math.max(MIN_SIDEBAR_WIDTH, window.innerWidth - MIN_PREVIEW_WIDTH);
+    return Math.round(Math.min(max, Math.max(MIN_SIDEBAR_WIDTH, w)));
+  }
+
+  function savedSidebarWidth() {
+    const n = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY));
+    return Number.isFinite(n) && n > 0 ? n : DEFAULT_SIDEBAR_WIDTH;
+  }
+
+  function setSidebarWidth(w, save) {
+    const width = clampSidebarWidth(w);
+    appEl.style.setProperty('--sidebar-w', `${width}px`);
+    paneDivider.setAttribute('aria-valuenow', String(width));
+    if (save) {
+      if (width === DEFAULT_SIDEBAR_WIDTH) localStorage.removeItem(SIDEBAR_WIDTH_KEY);
+      else localStorage.setItem(SIDEBAR_WIDTH_KEY, String(width));
+    }
+  }
+
+  setSidebarWidth(savedSidebarWidth(), false);
+  window.addEventListener('resize', () => setSidebarWidth(savedSidebarWidth(), false));
+
+  // (preventDefault on pointerdown stops the browser's own dblclick, so a
+  // second press within 400ms on the same spot counts as the double-click.)
+  let lastDividerPress = { at: 0, x: 0 };
+  paneDivider.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    if (e.timeStamp - lastDividerPress.at < 400 && Math.abs(e.clientX - lastDividerPress.x) < 5) {
+      lastDividerPress = { at: 0, x: 0 };
+      setSidebarWidth(DEFAULT_SIDEBAR_WIDTH, true);
+      return;
+    }
+    lastDividerPress = { at: e.timeStamp, x: e.clientX };
+    paneDivider.setPointerCapture(e.pointerId);
+    appEl.classList.add('is-resizing');
+    const left = appEl.getBoundingClientRect().left;
+    const startX = e.clientX;
+    let moved = false;
+    const move = (ev) => {
+      if (!moved && Math.abs(ev.clientX - startX) < 4) return;
+      moved = true;
+      setSidebarWidth(ev.clientX - left, false);
+    };
+    const up = (ev) => {
+      if (moved) setSidebarWidth(ev.clientX - left, true);
+      appEl.classList.remove('is-resizing');
+      paneDivider.removeEventListener('pointermove', move);
+      paneDivider.removeEventListener('pointerup', up);
+      paneDivider.removeEventListener('pointercancel', up);
+    };
+    paneDivider.addEventListener('pointermove', move);
+    paneDivider.addEventListener('pointerup', up);
+    paneDivider.addEventListener('pointercancel', up);
+  });
+  paneDivider.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const current = clampSidebarWidth(savedSidebarWidth());
+    setSidebarWidth(current + (e.key === 'ArrowRight' ? 40 : -40), true);
+  });
   mobileQuery.addEventListener('change', fitPreviewToScreen);
 
   async function init() {
