@@ -197,6 +197,12 @@
         </section>
 
         <section class="panel">
+          <h2>Counts &amp; pricing math</h2>
+          <p class="field-hint">What you counted and charged per unit, from "Pricing math" inside each room. Never shown to the client.</p>
+          <div id="pricingSummary" class="pricing-summary"></div>
+        </section>
+
+        <section class="panel">
           <h2>Room costs</h2>
           <p class="field-hint">Costs for one room only. Enter them under "My costs" inside each room.</p>
           <div id="roomBudgetList" class="room-budget-list"></div>
@@ -270,6 +276,17 @@
         <label class="room-price-label">Price<input type="number" class="room-price" placeholder="0"></label>
         <label class="room-price-label">Price Label<input type="text" class="room-price-label-input" placeholder="INVESTMENT"></label>
       </div>
+
+      <details class="budget-box pricing-box room-pricing">
+        <summary><span class="budget-box-title">Pricing math</span><span class="budget-box-meta room-pricing-meta">only you see this</span></summary>
+        <div class="pricing-head"><span>Item</span><span>Count</span><span>Unit</span><span>$ / unit</span><span>Total</span><span></span></div>
+        <div class="pricing-lines room-pricing-lines"></div>
+        <div class="budget-add">
+          <button type="button" class="btn-add-small add-room-pricing-line">+ Pricing line</button>
+        </div>
+        <div class="pricing-sum room-pricing-sum"></div>
+        <button type="button" class="btn-set-price room-pricing-use"></button>
+      </details>
 
       <details class="budget-box room-budget">
         <summary><span class="budget-box-title">My costs</span><span class="budget-box-meta">only you see this</span></summary>

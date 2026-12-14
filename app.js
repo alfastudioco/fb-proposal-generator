@@ -830,6 +830,7 @@
       rightScope: (s.rightScope || []).map((it) => ({ ...it })),
       lineItems: copyLineItems(s.lineItems),
       budget: copyBudget(s.budget),
+      pricing: copyPricing(s.pricing),
     }));
     setShowTotalOnly(sectionsShowTotalOnly(newData.sections));
     state.clientSupplied = Array.isArray(newData.clientSupplied) ? [...newData.clientSupplied] : [];
@@ -1203,6 +1204,214 @@
     return refreshSum;
   }
 
+  // ---- Pricing math: how a room's selling price was worked out ---------------
+  // section.pricing = [{ label, qty, unit, rate }] -- "Interior doors, 14
+  // each x $450". Owner-only like the budget (saved, never printed, kept
+  // away from the AI); "Use as room price" copies the total into the price.
+
+  const PRICING_UNITS = ['each', 'sq ft', 'lin ft', 'hours', 'lump sum'];
+  const openRoomPricingIds = new Set();
+
+  function copyPricing(lines) {
+    return Array.isArray(lines)
+      ? lines.map((l) => ({ label: l.label || '', qty: Number(l.qty) || '', unit: l.unit || 'each', rate: Number(l.rate) || '' }))
+      : [];
+  }
+
+  function collectPricing(lines) {
+    const out = (lines || [])
+      .filter((l) => (l.label || '').trim() || Number(l.qty) || Number(l.rate))
+      .map((l) => ({ label: (l.label || '').trim(), qty: Number(l.qty) || 0, unit: l.unit || 'each', rate: Number(l.rate) || 0 }));
+    return out.length ? out : undefined;
+  }
+
+  function pricingLineTotal(l) {
+    return Math.round((Number(l.qty) || 0) * (Number(l.rate) || 0) * 100) / 100;
+  }
+
+  function pricingSum(lines) {
+    return Math.round((lines || []).reduce((sum, l) => sum + pricingLineTotal(l), 0) * 100) / 100;
+  }
+
+  function formatCount(n) {
+    const v = Math.round((Number(n) || 0) * 100) / 100;
+    return v.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  }
+
+  function formatMoneyExact(n) {
+    const v = Math.round((Number(n) || 0) * 100) / 100;
+    return `$${v.toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(v) ? 0 : 2, maximumFractionDigits: 2 })}`;
+  }
+
+  // Editable rows. Typing updates the line in place (no redraw, so the
+  // cursor stays); Enter in a price jumps to the next line's count.
+  function renderPricingLines(container, lines, onChange) {
+    container.innerHTML = '';
+    lines.forEach((line, index) => {
+      const row = document.createElement('div');
+      row.className = 'pricing-line';
+      const make = (tag, cls, props) => Object.assign(document.createElement(tag), { className: cls }, props || {});
+      const label = make('input', 'pl-label', { type: 'text', placeholder: 'e.g. Interior doors', value: line.label });
+      const qty = make('input', 'pl-qty', { type: 'number', inputMode: 'decimal', min: '0', step: 'any', placeholder: '0', value: line.qty || '' });
+      const unit = make('select', 'pl-unit');
+      const units = !line.unit || PRICING_UNITS.includes(line.unit) ? PRICING_UNITS : [...PRICING_UNITS, line.unit];
+      units.forEach((u) => unit.appendChild(Object.assign(document.createElement('option'), { value: u, textContent: u })));
+      unit.value = line.unit || 'each';
+      const rate = make('input', 'pl-rate', { type: 'number', inputMode: 'decimal', min: '0', step: 'any', placeholder: '$', value: line.rate || '' });
+      const total = make('span', 'pl-total');
+      const remove = make('button', 'btn-remove pl-remove', { type: 'button', title: 'Remove line', textContent: '×' });
+      const paintTotal = () => { total.textContent = pricingLineTotal(line) ? formatMoneyExact(pricingLineTotal(line)) : '—'; };
+      paintTotal();
+      label.addEventListener('input', () => { line.label = label.value; onChange(); });
+      qty.addEventListener('input', () => { line.qty = Number(qty.value) || ''; paintTotal(); onChange(); });
+      unit.addEventListener('change', () => { line.unit = unit.value; onChange(); });
+      rate.addEventListener('input', () => { line.rate = Number(rate.value) || ''; paintTotal(); onChange(); });
+      rate.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        const next = container.querySelectorAll('.pl-qty')[index + 1];
+        if (next) next.focus();
+      });
+      remove.addEventListener('click', () => {
+        lines.splice(index, 1);
+        renderPricingLines(container, lines, onChange);
+        onChange();
+      });
+      row.append(label, qty, unit, rate, total, remove);
+      container.appendChild(row);
+    });
+  }
+
+  // Wires the "Pricing math" box in one room card; returns a function that
+  // refreshes its totals (called when the room's price changes).
+  function setupRoomPricing(card, section, priceInput, onPriceSet) {
+    const box = card.querySelector('.room-pricing');
+    const list = card.querySelector('.room-pricing-lines');
+    const sumEl = card.querySelector('.room-pricing-sum');
+    const meta = card.querySelector('.room-pricing-meta');
+    const useBtn = card.querySelector('.room-pricing-use');
+    if (!Array.isArray(section.pricing)) section.pricing = [];
+
+    function refresh() {
+      const lines = section.pricing.filter((l) => (l.label || '').trim() || pricingLineTotal(l));
+      const sum = pricingSum(section.pricing);
+      meta.textContent = lines.length
+        ? `${lines.length} line${lines.length === 1 ? '' : 's'} · ${formatMoneyExact(sum)}`
+        : 'only you see this';
+      useBtn.hidden = true;
+      if (!(sum > 0)) {
+        sumEl.innerHTML = '<span class="budget-sum-empty">Count it out: doors, square feet, linear feet… Only you see this.</span>';
+        return;
+      }
+      const price = Number(section.price) || 0;
+      const diff = Math.round((price - sum) * 100) / 100;
+      const fromLines = !!(section.lineItems && section.lineItems.length);
+      const note = Math.abs(diff) < 0.5
+        ? '<span class="good">✓ Matches the room price</span>'
+        : `<span class="warn">Room price is ${formatMoneyExact(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} than your math</span>`;
+      sumEl.innerHTML = `<span>Your math adds up to <b>${formatMoneyExact(sum)}</b></span>${note}`;
+      // Rooms with line items take their price from the lines.
+      if (Math.abs(diff) >= 0.5 && !fromLines) {
+        useBtn.hidden = false;
+        useBtn.textContent = `Use ${formatMoneyExact(sum)} as room price`;
+      }
+    }
+
+    const onChange = () => { refresh(); renderPricingSummary(); };
+    const draw = () => renderPricingLines(list, section.pricing, onChange);
+
+    box.open = openRoomPricingIds.has(section.id);
+    box.addEventListener('toggle', () => {
+      if (!box.open) { openRoomPricingIds.delete(section.id); return; }
+      openRoomPricingIds.add(section.id);
+      if (!section.pricing.length) {
+        section.pricing.push({ label: '', qty: '', unit: 'each', rate: '' });
+        draw();
+      }
+    });
+    card.querySelector('.add-room-pricing-line').addEventListener('click', () => {
+      section.pricing.push({ label: '', qty: '', unit: 'each', rate: '' });
+      draw();
+      const labels = list.querySelectorAll('.pl-label');
+      if (labels.length) labels[labels.length - 1].focus();
+    });
+    useBtn.addEventListener('click', () => {
+      const sum = pricingSum(section.pricing);
+      if (!(sum > 0)) return;
+      section.price = sum;
+      priceInput.value = sum;
+      refresh();
+      onPriceSet();
+    });
+
+    draw();
+    refresh();
+    return refresh;
+  }
+
+  // Budget tab: every count on the job added up across rooms by item name
+  // and unit (all the doors together), then each room's math vs its price.
+  function renderPricingSummary() {
+    const box = el('pricingSummary');
+    if (!box) return;
+    box.innerHTML = '';
+    const items = new Map();
+    const rooms = [];
+    state.sections.forEach((s) => {
+      const room = s.title.trim() || 'Untitled room';
+      const lines = (s.pricing || []).filter((l) => (l.label || '').trim() && (Number(l.qty) || pricingLineTotal(l)));
+      if (!lines.length) return;
+      rooms.push({ room, sum: pricingSum(s.pricing), price: Number(s.price) || 0 });
+      lines.forEach((l) => {
+        const key = `${l.label.trim().toLowerCase()}|${l.unit || 'each'}`;
+        if (!items.has(key)) items.set(key, { label: l.label.trim(), unit: l.unit || 'each', qty: 0, total: 0, rooms: [] });
+        const it = items.get(key);
+        // "interior doors" and "Interior doors" are the same item; show the capitalized one.
+        if (it.label === it.label.toLowerCase() && l.label.trim() !== l.label.trim().toLowerCase()) it.label = l.label.trim();
+        it.qty += Number(l.qty) || 0;
+        it.total += pricingLineTotal(l);
+        it.rooms.push({ room, qty: Number(l.qty) || 0 });
+      });
+    });
+    if (!rooms.length) {
+      box.innerHTML = '<p class="field-hint">Nothing yet. Open "Pricing math" in a room to add counts.</p>';
+      return;
+    }
+    const table = document.createElement('table');
+    table.className = 'pricing-summary-table';
+    table.innerHTML = '<tr><th>Item</th><th>Count</th><th>Total</th></tr>';
+    [...items.values()].forEach((it) => {
+      const tr = document.createElement('tr');
+      const name = document.createElement('td');
+      name.textContent = it.label;
+      const sub = document.createElement('div');
+      sub.className = 'pricing-summary-rooms';
+      sub.textContent = it.rooms.length > 1
+        ? it.rooms.map((r) => `${r.room} ${formatCount(r.qty)}`).join(' · ')
+        : it.rooms[0].room;
+      name.appendChild(sub);
+      const count = document.createElement('td');
+      count.textContent = `${formatCount(it.qty)} ${it.unit}`;
+      const total = document.createElement('td');
+      total.textContent = formatMoneyExact(it.total);
+      tr.append(name, count, total);
+      table.appendChild(tr);
+    });
+    box.appendChild(table);
+    rooms.forEach((r) => {
+      const row = document.createElement('div');
+      row.className = 'room-budget-row';
+      const diff = Math.round((r.price - r.sum) * 100) / 100;
+      const name = document.createElement('span');
+      name.textContent = r.room;
+      const right = document.createElement('span');
+      right.innerHTML = `math <b>${formatMoneyExact(r.sum)}</b> · price <b>${formatMoneyExact(r.price)}</b>`
+        + (Math.abs(diff) >= 0.5 ? ` <span class="warn">(${diff > 0 ? '+' : '−'}${formatMoneyExact(Math.abs(diff))})</span>` : ' <span class="good">✓</span>');
+      row.append(name, right);
+      box.appendChild(row);
+    });
+  }
+
   const jobBudgetList = el('jobBudgetList');
   const totalsCostLine = el('totalsCostLine');
   const targetMarkupInput = el('targetMarkup');
@@ -1277,6 +1486,7 @@
 
   // Budget tab (room list + job totals) and the line under the grand total.
   function refreshBudgetViews() {
+    renderPricingSummary();
     const roomList = el('roomBudgetList');
     roomList.innerHTML = '';
     const costed = state.sections.filter((s) => budgetSum(s.budget) > 0);
@@ -1451,8 +1661,10 @@
         const badge = roomCostBadge(section);
         if (badge) summaryMeta.appendChild(badge);
         if (refreshRoomBudget) refreshRoomBudget();
+        if (refreshRoomPricing) refreshRoomPricing();
       };
       let refreshRoomBudget = null;
+      let refreshRoomPricing = null;
       updateSummary();
 
       cardEl.addEventListener('toggle', () => {
@@ -1484,6 +1696,12 @@
         section.price = Number(priceInput.value) || 0;
         updateSummary();
         recalcTotals();
+      });
+
+      refreshRoomPricing = setupRoomPricing(card, section, priceInput, () => {
+        updateSummary();
+        recalcTotals();
+        schedulePreviewRefresh();
       });
 
       refreshRoomBudget = setupRoomBudget(card, section, priceInput, (priceChanged) => {
@@ -1988,6 +2206,7 @@
         lineItems: collectLineItems(s, forPreview),
         // Owner-only cost lines: saved, never sent to the preview.
         budget: forPreview ? undefined : collectBudget(s.budget),
+        pricing: forPreview ? undefined : collectPricing(s.pricing),
       })),
       jobBudget: forPreview ? undefined : collectBudget(state.jobBudget),
       clientSupplied: forPreview ? [...state.clientSupplied] : state.clientSupplied.filter((t) => t.trim()),
@@ -2065,6 +2284,7 @@
         rightScope: (s.rightScope || []).map((it) => ({ ...it })),
         lineItems: copyLineItems(s.lineItems),
         budget: copyBudget(s.budget),
+        pricing: copyPricing(s.pricing),
       }));
       setShowTotalOnly(sectionsShowTotalOnly(p.sections));
       state.jobBudget = copyBudget(p.job_budget);
