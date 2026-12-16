@@ -159,7 +159,7 @@ the rationale that these prices are starting estimates the contractor must verif
 
     const response = await anthropic.beta.messages.create({
       model: MODEL,
-      max_tokens: 4096,
+      max_tokens: 16000,
       betas: [FILES_API_BETA],
       tools: [DRAFT_FROM_BLUEPRINTS_TOOL],
       tool_choice: { type: 'tool', name: 'draft_proposal_from_blueprints' },

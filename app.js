@@ -2036,7 +2036,9 @@
       });
       const body = await res.json();
       if (!res.ok) {
-        statusEl.textContent = body.error || 'Drafting failed.';
+        statusEl.textContent = body.details && body.details !== body.error
+          ? `${body.error || 'Drafting failed'} — ${body.details}`
+          : (body.error || 'Drafting failed.');
         statusEl.className = 'generate-status error';
         return;
       }
